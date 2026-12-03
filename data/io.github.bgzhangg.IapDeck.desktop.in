@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=IAP Deck
+Comment=Conexiones RDP y SSH a VMs de Google Cloud mediante IAP
+Exec=distrobox enter @BOX@ -- @REPO_DIR@/bin/iapdeck
+Icon=network-wired-symbolic
+Terminal=false
+Categories=Network;RemoteAccess;GTK;
+StartupWMClass=io.github.bgzhangg.IapDeck

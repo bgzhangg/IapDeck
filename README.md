@@ -1,0 +1,67 @@
+# IAP Deck
+
+Cliente de escritorio para Linux que conecta a VMs de Google Cloud mediante
+[Identity-Aware Proxy (IAP)](https://cloud.google.com/iap/docs/using-tcp-forwarding),
+pensado para trabajar con muchas VMs en paralelo. Inspirado en IAP Desktop
+(solo Windows), reescrito desde cero con GTK 4 / libadwaita para Fedora y Bazzite.
+
+- Barra lateral con tus proyectos y sus VMs (estado, zona, IP, Windows/Linux) y búsqueda.
+- **Linux** → pestaña de terminal SSH (`gcloud compute ssh --tunnel-through-iap`; gcloud gestiona claves y OS Login).
+- **Windows** → túnel IAP en un puerto local libre + FreeRDP en su propia ventana.
+  La pestaña mantiene el túnel, y permite reconectar o desconectar.
+- Todas las sesiones que quieras en pestañas; cerrar una pestaña cierra su túnel.
+- Credenciales RDP en el llavero del sistema (KWallet / GNOME Keyring), nunca en la línea de comandos.
+- Encender, apagar y reiniciar VMs desde el menú de cada VM.
+
+## Instalación (Bazzite / Fedora Atomic)
+
+Bazzite es inmutable, así que la app corre en una distrobox Fedora 45 con todas las
+dependencias (GTK 4, libadwaita, VTE, libsecret, FreeRDP, Google Cloud CLI):
+
+```bash
+git clone https://github.com/bgzhangg/iap-desktop-fedora.git
+cd iap-desktop-fedora
+./scripts/setup-distrobox.sh          # crea la distrobox "iapdeck" y añade "IAP Deck" al menú
+distrobox enter iapdeck -- gcloud auth login   # solo la primera vez
+```
+
+Abre **IAP Deck** desde el menú de aplicaciones o ejecuta `./bin/iapdeck`.
+(También puedes iniciar sesión desde la propia app: el aviso «No hay una cuenta activa» tiene un botón.)
+
+En Fedora Workstation (no atómico) puedes instalar los paquetes directamente y ejecutar
+`./bin/iapdeck`:
+`sudo dnf install python3-gobject gtk4 libadwaita vte291-gtk4 libsecret freerdp google-cloud-cli`.
+
+## Uso
+
+| Acción | Cómo |
+|---|---|
+| Añadir proyecto | `+` o `Ctrl+N`, e introduce el ID del proyecto |
+| Conectar | Doble clic en la VM, o menú ⋮ → Conectar |
+| Buscar VM | `Ctrl+F` (por nombre, IP o zona) |
+| Actualizar | `F5` |
+| Cerrar pestaña | `Ctrl+W` |
+| Mostrar/ocultar barra lateral | `F9` |
+| Copiar / pegar en terminal | `Ctrl+Shift+C` / `Ctrl+Shift+V`; `Ctrl+clic` abre enlaces |
+
+Requisitos en GCP: regla de firewall que permita `35.235.240.0/20` hacia los puertos 22/3389,
+y el rol `IAP-secured Tunnel User` (`roles/iap.tunnelResourceAccessor`).
+
+La configuración se guarda en `~/.config/iapdeck/config.json`.
+
+## Limitaciones conocidas
+
+- GTK 4 no puede incrustar ventanas externas, así que RDP se abre en una ventana de
+  FreeRDP aparte (con resolución dinámica y portapapeles).
+- Sin transferencia de archivos ni registro del puerto serie (por ahora).
+
+## Desarrollo
+
+```bash
+distrobox enter iapdeck -- python3 -m pytest tests
+```
+
+Estructura: `iapdeck/` (núcleo sin GTK: `model`, `commands`, `config`, `tunnel`, `errors`),
+`iapdeck/ui/` (GTK), `tests/`, diseño en `docs/superpowers/specs/`.
+
+Licencia Apache 2.0 (ver `LICENSE.txt`).

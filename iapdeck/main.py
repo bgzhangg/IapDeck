@@ -1,0 +1,35 @@
+"""Punto de entrada de IAP Deck."""
+
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Vte", "3.91")
+gi.require_version("Secret", "1")
+
+from gi.repository import Adw, Gio  # noqa: E402
+
+from .config import Config  # noqa: E402
+from .ui.window import Window  # noqa: E402
+
+APP_ID = "io.github.bgzhangg.IapDeck"
+
+
+class Application(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.config = Config.load()
+
+    def do_activate(self):
+        win = self.props.active_window or Window(self, self.config)
+        win.present()
+
+
+def main() -> int:
+    return Application().run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,226 @@
+"""Ventana principal: barra lateral + pestañas de sesiones."""
+
+from __future__ import annotations
+
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
+
+from .. import secrets
+from ..commands import instance_action_cmd
+from ..config import Config
+from ..model import Instance
+from .async_util import run_command_async
+from .dialogs import ask_project, confirm
+from .rdp_page import RdpPage
+from .sidebar import Sidebar
+from .ssh_page import SshPage, TerminalPage
+
+ACTION_TEXT = {
+    "start": ("Encender", "Encendiendo"),
+    "stop": ("Apagar", "Apagando"),
+    "reset": ("Reiniciar", "Reiniciando"),
+}
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app: Adw.Application, config: Config):
+        super().__init__(application=app, title="IAP Deck", default_width=1280,
+                         default_height=800)
+        self.config = config
+        self.set_size_request(360, 300)
+
+        # --- barra lateral ---
+        self.sidebar = Sidebar(config, self.open_session, self.instance_action,
+                               self.forget_credentials, self.add_project)
+        side_header = Adw.HeaderBar()
+        side_header.set_title_widget(Adw.WindowTitle(title="IAP Deck"))
+        add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Añadir proyecto")
+        add_btn.connect("clicked", lambda _b: self.add_project())
+        side_header.pack_start(add_btn)
+        refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic",
+                                 tooltip_text="Actualizar todo (F5)")
+        refresh_btn.connect("clicked", lambda _b: self.sidebar.refresh())
+        side_header.pack_end(refresh_btn)
+        side_view = Adw.ToolbarView(content=self.sidebar)
+        side_view.add_top_bar(side_header)
+
+        # --- pestañas ---
+        self.tab_view = Adw.TabView()
+        self.tab_view.connect("close-page", self._on_close_page)
+        self.tab_view.connect("notify::n-pages", self._update_empty)
+        tab_bar = Adw.TabBar(view=self.tab_view, autohide=False)
+
+        self.empty = Adw.StatusPage(
+            icon_name="network-wired-symbolic", title="Ninguna sesión abierta",
+            description="Haz doble clic en una VM para conectarte.\n"
+                        "Linux abre una terminal SSH; Windows abre una sesión RDP.",
+            vexpand=True)
+        self.stack = Gtk.Stack()
+        self.stack.add_named(self.empty, "empty")
+        self.stack.add_named(self.tab_view, "tabs")
+
+        self.account_title = Adw.WindowTitle(title="Sesiones")
+        content_header = Adw.HeaderBar()
+        content_header.set_title_widget(self.account_title)
+        self.split = Adw.OverlaySplitView(sidebar=side_view, min_sidebar_width=280,
+                                          max_sidebar_width=420, sidebar_width_fraction=0.28)
+        toggle = Gtk.ToggleButton(icon_name="sidebar-show-symbolic",
+                                  tooltip_text="Mostrar barra lateral (F9)", active=True)
+        toggle.bind_property("active", self.split, "show-sidebar",
+                             GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+        content_header.pack_start(toggle)
+
+        self.banner = Adw.Banner(button_label="Iniciar sesión", revealed=False,
+                                 title="No hay una cuenta activa en gcloud.")
+        self.banner.connect("button-clicked", lambda _b: self.open_gcloud_login())
+
+        content_view = Adw.ToolbarView(content=self.stack)
+        content_view.add_top_bar(content_header)
+        content_view.add_top_bar(self.banner)
+        content_view.add_top_bar(tab_bar)
+        self.split.set_content(content_view)
+
+        self.toasts = Adw.ToastOverlay(child=self.split)
+        self.set_content(self.toasts)
+
+        # Barra lateral plegable en ventanas estrechas.
+        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 720sp"))
+        bp.add_setter(self.split, "collapsed", True)
+        self.add_breakpoint(bp)
+
+        self._install_shortcuts()
+        self._update_empty()
+        self.connect("close-request", self._on_close_request)
+        self.check_account()
+
+    # --- utilidades -----------------------------------------------------------
+    def toast(self, text: str):
+        self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=5))
+
+    def _install_shortcuts(self):
+        app = self.get_application()
+        actions = {
+            "close-tab": (self._close_current_tab, ["<Control>w"]),
+            "search": (self.sidebar.focus_search, ["<Control>f"]),
+            "refresh": (self.sidebar.refresh, ["F5"]),
+            "toggle-sidebar": (lambda: self.split.set_show_sidebar(
+                not self.split.get_show_sidebar()), ["F9"]),
+            "add-project": (self.add_project, ["<Control>n"]),
+        }
+        for name, (cb, accels) in actions.items():
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda _a, _p, cb=cb: cb())
+            self.add_action(action)
+            app.set_accels_for_action(f"win.{name}", accels)
+
+    def _update_empty(self, *_a):
+        self.stack.set_visible_child_name("tabs" if self.tab_view.get_n_pages() else "empty")
+
+    # --- cuenta de gcloud -----------------------------------------------------
+    def check_account(self):
+        cmd = ["gcloud", "auth", "list", "--filter=status:ACTIVE", "--format=value(account)"]
+
+        def done(out, err):
+            if err:
+                self.banner.set_title(str(err))
+                self.banner.set_revealed(True)
+                return
+            account = (out or "").strip().splitlines()
+            if account:
+                self.account_title.set_subtitle(account[0])
+                self.banner.set_revealed(False)
+            else:
+                self.banner.set_title("No hay una cuenta activa en gcloud.")
+                self.banner.set_revealed(True)
+
+        run_command_async(cmd, done)
+
+    def open_gcloud_login(self):
+        page = TerminalPage(["gcloud", "auth", "login"], "Inicio de sesión de gcloud")
+
+        def on_state(_p, connected):
+            if not connected:
+                self.check_account()
+                self.sidebar.refresh()
+
+        page.on_state_changed = on_state
+        self._add_tab(page, "Inicio de sesión", "dialog-password-symbolic")
+
+    # --- proyectos y VMs ----------------------------------------------------------
+    def add_project(self):
+        ask_project(self, self.sidebar.add_project)
+
+    def forget_credentials(self, inst: Instance):
+        secrets.clear(inst.key)
+        self.toast(f"Credenciales de {inst.name} olvidadas")
+
+    def instance_action(self, inst: Instance, action: str, then=None):
+        label, progress = ACTION_TEXT[action]
+
+        def run():
+            self.toast(f"{progress} {inst.name}…")
+
+            def done(_out, err):
+                if err:
+                    self.toast(f"No se pudo {label.lower()} {inst.name}: {err}")
+                    return
+                if then:
+                    then()
+                GLib.timeout_add_seconds(5, lambda: self.sidebar.refresh(inst.project) and False)
+
+            run_command_async(instance_action_cmd(inst, action), done)
+
+        if action == "start":
+            run()
+        else:
+            confirm(self, f"¿{label} {inst.name}?",
+                    "Las sesiones abiertas con esta VM se cortarán.", label, run,
+                    destructive=True)
+
+    # --- sesiones -------------------------------------------------------------
+    def open_session(self, inst: Instance):
+        if not inst.is_running:
+            confirm(self, f"{inst.name} no está en ejecución",
+                    "¿Quieres encenderla? Podrás conectarte cuando termine de arrancar.",
+                    "Encender", lambda: self.instance_action(inst, "start"))
+            return
+        if inst.is_windows:
+            page = RdpPage(inst, self.config)
+            icon = "computer-symbolic"
+        else:
+            page = SshPage(inst)
+            icon = "utilities-terminal-symbolic"
+        self._add_tab(page, inst.name, icon, tooltip=f"{inst.name} · {inst.project}")
+
+    def _add_tab(self, page, title: str, icon: str, tooltip: str | None = None):
+        tab = self.tab_view.append(page)
+        tab.set_title(title)
+        tab.set_tooltip(GLib.markup_escape_text(tooltip or title))
+        tab.set_icon(Gio.ThemedIcon.new(icon))
+
+        def on_state(p, connected, prev=page.on_state_changed):
+            tab.set_loading(False)
+            tab.set_indicator_icon(None if connected else Gio.ThemedIcon.new("network-offline-symbolic"))
+            tab.set_indicator_tooltip("" if connected else "Desconectado")
+            if prev:
+                prev(p, connected)
+
+        page.on_state_changed = on_state
+        tab.set_loading(True)
+        self.tab_view.set_selected_page(tab)
+        page.connect_session()
+
+    def _close_current_tab(self):
+        page = self.tab_view.get_selected_page()
+        if page:
+            self.tab_view.close_page(page)
+
+    def _on_close_page(self, view, tab):
+        tab.get_child().close()
+        view.close_page_finish(tab, True)
+        return True
+
+    def _on_close_request(self, _win):
+        for i in range(self.tab_view.get_n_pages()):
+            self.tab_view.get_nth_page(i).get_child().close()
+        return False
+

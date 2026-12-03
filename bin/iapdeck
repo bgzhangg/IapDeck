@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Lanza IAP Deck. Fuera de un contenedor, entra en la distrobox automáticamente.
+REPO_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+if [ ! -e /run/.containerenv ] && command -v distrobox >/dev/null; then
+    exec distrobox enter "${IAPDECK_BOX:-iapdeck}" -- "$REPO_DIR/bin/iapdeck" "$@"
+fi
+export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m iapdeck.main "$@"

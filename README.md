@@ -23,6 +23,12 @@ pensado para trabajar con muchas VMs en paralelo. Inspirado en IAP Desktop
 - **Túneles a cualquier puerto** (PostgreSQL, MySQL, HTTP…) para usar con tus propias herramientas.
 - **Puerto serie**: ver (y seguir en vivo) la salida de la consola serie, útil si la VM no arranca.
 - **Restablecer la contraseña de Windows**: crea o restablece el usuario y guarda las credenciales.
+- **Mosaico de terminales**: abre las VMs Linux de un grupo en una cuadrícula (botón ▦ del grupo)
+  y, si quieres, escribe en todas a la vez («Escribir en todas»).
+- **Opciones de SSH por VM**: usuario remoto y clave privada propios.
+- **Varias cuentas de gcloud**: cambia de cuenta desde el título de la ventana o añade otra.
+- **Notificaciones**: aviso cuando una VM que encendiste termina de arrancar
+  (con botón «Conectar») o cuando una sesión se cae con la ventana en segundo plano.
 
 ## Instalación (Bazzite / Fedora Atomic)
 

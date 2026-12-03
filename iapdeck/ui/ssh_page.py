@@ -70,6 +70,7 @@ class TerminalPage(Gtk.Box):
         self.argv = argv
         self.title = title
         self.pid: int | None = None
+        self._closed = False
         self.on_state_changed = None  # callback(page, connected: bool)
 
         self.banner = Adw.Banner(button_label="Reconectar", revealed=False)
@@ -118,6 +119,7 @@ class TerminalPage(Gtk.Box):
         self.terminal.set_font(terminal_font(size))
 
     def close(self):
+        self._closed = True
         if self.pid:
             try:
                 os.kill(self.pid, signal.SIGHUP)
@@ -127,6 +129,7 @@ class TerminalPage(Gtk.Box):
 
 
 class SshPage(TerminalPage):
-    def __init__(self, inst: Instance, font_size: int = 11):
-        super().__init__(ssh_cmd(inst), inst.name, font_size)
+    def __init__(self, inst: Instance, font_size: int = 11, user: str = "",
+                 key_file: str = ""):
+        super().__init__(ssh_cmd(inst, user, key_file), inst.name, font_size)
         self.inst = inst

@@ -98,3 +98,10 @@ def test_preferences_defaults(tmp_path):
     assert cfg.pref("terminal_font_size") == 11
     cfg.set_pref("auto_refresh_minutes", 0)
     assert cfg.pref("auto_refresh_minutes") == 0
+
+
+def test_ssh_settings(tmp_path):
+    cfg = Config.load(tmp_path / "c.json")
+    assert cfg.ssh_settings("k") == {"user": "", "key_file": ""}
+    cfg.set_ssh_settings("k", {"user": "deploy", "key_file": "", "x": 1})
+    assert cfg.ssh_settings("k") == {"user": "deploy", "key_file": ""}

@@ -5,8 +5,10 @@ from __future__ import annotations
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from .. import secrets
-from ..commands import (instance_action_cmd, parse_reset_windows_password,
-                        reset_windows_password_cmd, scp_download_cmd, scp_upload_cmd)
+from ..commands import (describe_status_cmd, instance_action_cmd, list_accounts_cmd,
+                        parse_accounts, parse_reset_windows_password,
+                        reset_windows_password_cmd, scp_download_cmd, scp_upload_cmd,
+                        set_account_cmd)
 from ..config import Config
 from ..model import Instance
 from .async_util import run_command, run_command_async, run_in_thread
@@ -14,6 +16,7 @@ from . import dialogs
 from .dialogs import ask_project, confirm
 from .rdp_page import RdpPage
 from .sidebar import Sidebar
+from .mosaic_page import MosaicPage
 from .serial_page import SerialPage
 from .ssh_page import SshPage, TerminalPage
 from .tunnel_page import TunnelPage
@@ -69,8 +72,14 @@ class Window(Adw.ApplicationWindow):
         self.stack.add_named(self.tab_view, "tabs")
 
         self.account_title = Adw.WindowTitle(title="Sesiones")
+        self.account_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.account_button = Gtk.MenuButton(child=self.account_title,
+                                             popover=Gtk.Popover(child=self.account_box),
+                                             tooltip_text="Cuenta de gcloud")
+        self.account_button.add_css_class("flat")
+        self.account_button.get_popover().connect("show", lambda _p: self._load_accounts())
         content_header = Adw.HeaderBar()
-        content_header.set_title_widget(self.account_title)
+        content_header.set_title_widget(self.account_button)
         self.split = Adw.OverlaySplitView(sidebar=side_view, min_sidebar_width=280,
                                           max_sidebar_width=420, sidebar_width_fraction=0.28)
         toggle = Gtk.ToggleButton(icon_name="sidebar-show-symbolic",
@@ -109,8 +118,41 @@ class Window(Adw.ApplicationWindow):
         self._offer_restore()
 
     # --- utilidades -----------------------------------------------------------
-    def toast(self, text: str):
-        self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=5))
+    def toast(self, text: str, button: str | None = None, on_button=None):
+        toast = Adw.Toast(title=GLib.markup_escape_text(text), timeout=5)
+        if button and on_button:
+            toast.set_button_label(button)
+            toast.connect("button-clicked", lambda _t: on_button())
+        self.toasts.add_toast(toast)
+
+    def notify(self, title: str, body: str):
+        """Notificación del sistema si la ventana no tiene el foco; si no, un aviso."""
+        if self.is_active():
+            self.toast(f"{title}: {body}")
+            return
+        note = Gio.Notification.new(title)
+        note.set_body(body)
+        self.get_application().send_notification(None, note)
+
+    def _wait_until_running(self, inst: Instance, tries: int = 36):
+        """Consulta el estado cada 5 s hasta que la VM esté en ejecución."""
+        def check():
+            def done(out, err):
+                status = (out or "").strip()
+                if not err and status == "RUNNING":
+                    self.sidebar.refresh(inst.project)
+                    self.notify("VM lista", f"{inst.name} ya está en ejecución")
+                    self.toast(f"{inst.name} está lista", "Conectar",
+                               lambda: self.open_session(Instance(
+                                   inst.project, inst.zone, inst.name, "RUNNING", inst.os,
+                                   inst.internal_ip)))
+                elif tries > 1:
+                    self._wait_until_running(inst, tries - 1)
+
+            run_command_async(describe_status_cmd(inst), done)
+            return False
+
+        GLib.timeout_add_seconds(5, check)
 
     def _install_shortcuts(self):
         app = self.get_application()
@@ -152,6 +194,59 @@ class Window(Adw.ApplicationWindow):
                 self.banner.set_revealed(True)
 
         run_command_async(cmd, done)
+
+    def _load_accounts(self):
+        child = self.account_box.get_first_child()
+        while child:
+            self.account_box.remove(child)
+            child = self.account_box.get_first_child()
+        self.account_box.append(Gtk.Label(label="Cargando cuentas…", margin_top=6,
+                                          margin_bottom=6))
+
+        def done(out, err):
+            child = self.account_box.get_first_child()
+            while child:
+                self.account_box.remove(child)
+                child = self.account_box.get_first_child()
+            try:
+                accounts, active = ([], None) if err else parse_accounts(out)
+            except (ValueError, KeyError, TypeError):
+                accounts, active = [], None
+            pop = self.account_button.get_popover()
+            for account in accounts:
+                btn = Gtk.Button()
+                btn.add_css_class("flat")
+                row = Gtk.Box(spacing=8)
+                row.append(Gtk.Image.new_from_icon_name(
+                    "object-select-symbolic" if account == active else "avatar-default-symbolic"))
+                row.append(Gtk.Label(label=account, xalign=0))
+                btn.set_child(row)
+
+                def pick(_b, a=account):
+                    pop.popdown()
+                    if a != active:
+                        self.switch_account(a)
+
+                btn.connect("clicked", pick)
+                self.account_box.append(btn)
+            self.account_box.append(Gtk.Separator())
+            add = Gtk.Button(label="Añadir otra cuenta…")
+            add.add_css_class("flat")
+            add.connect("clicked", lambda _b: (pop.popdown(), self.open_gcloud_login()))
+            self.account_box.append(add)
+
+        run_command_async(list_accounts_cmd(), done)
+
+    def switch_account(self, account: str):
+        def done(_out, err):
+            if err:
+                self.toast(f"No se pudo cambiar de cuenta: {err}")
+                return
+            self.toast(f"Usando la cuenta {account}")
+            self.check_account()
+            self.sidebar.refresh()
+
+        run_command_async(set_account_cmd(account), done)
 
     def open_gcloud_login(self):
         page = TerminalPage(["gcloud", "auth", "login"], "Inicio de sesión de gcloud")
@@ -274,6 +369,22 @@ class Window(Adw.ApplicationWindow):
 
         dialogs.ask_reset_password(self, inst, username, chosen)
 
+    def edit_ssh_options(self, inst: Instance):
+        def save(settings):
+            self.config.set_ssh_settings(inst.key, settings)
+            self.config.save()
+
+        dialogs.edit_ssh_options(self, inst, self.config.ssh_settings(inst.key), save)
+
+    def open_mosaic(self, title: str, instances: list[Instance]):
+        if not instances:
+            self.toast("No hay VMs Linux en ejecución para el mosaico")
+            return
+        page = MosaicPage(title, instances, self.config.pref("terminal_font_size"),
+                          {i.key: self.config.ssh_settings(i.key) for i in instances})
+        self._add_tab(page, title, "view-grid-symbolic",
+                      tooltip=", ".join(i.name for i in instances))
+
     def forget_credentials(self, inst: Instance):
         secrets.clear(inst.key)
         self.toast(f"Credenciales de {inst.name} olvidadas")
@@ -290,6 +401,8 @@ class Window(Adw.ApplicationWindow):
                     return
                 if then:
                     then()
+                if action == "start":
+                    self._wait_until_running(inst)
                 GLib.timeout_add_seconds(5, lambda: self.sidebar.refresh(inst.project) and False)
 
             run_command_async(instance_action_cmd(inst, action), done)
@@ -313,7 +426,8 @@ class Window(Adw.ApplicationWindow):
             page = RdpPage(inst, self.config)
             icon = "computer-symbolic"
         else:
-            page = SshPage(inst, self.config.pref("terminal_font_size"))
+            page = SshPage(inst, self.config.pref("terminal_font_size"),
+                           **self.config.ssh_settings(inst.key))
             icon = "utilities-terminal-symbolic"
         self._add_tab(page, inst.name, icon, tooltip=f"{inst.name} · {inst.project}")
 
@@ -323,7 +437,12 @@ class Window(Adw.ApplicationWindow):
         tab.set_tooltip(GLib.markup_escape_text(tooltip or title))
         tab.set_icon(Gio.ThemedIcon.new(icon))
 
+        state = {"was_connected": False}
+
         def on_state(p, connected, prev=page.on_state_changed):
+            if state["was_connected"] and not connected and not getattr(p, "_closed", False):
+                self.notify("Sesión terminada", f"Se cerró la sesión con {title}")
+            state["was_connected"] = connected
             tab.set_loading(False)
             tab.set_indicator_icon(None if connected else Gio.ThemedIcon.new("network-offline-symbolic"))
             tab.set_indicator_tooltip("" if connected else "Desconectado")

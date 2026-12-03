@@ -412,3 +412,57 @@ def show_password(parent: Gtk.Widget, inst: Instance, username: str, password: s
     dialog.set_extra_child(group)
     dialog.add_response("close", "Cerrar")
     dialog.present(parent)
+
+
+def edit_ssh_options(parent: Gtk.Widget, inst: Instance, settings: dict,
+                     on_done: Callable[[dict], None]) -> None:
+    dialog = Adw.PreferencesDialog(title=f"Opciones de SSH · {inst.name}")
+    page = Adw.PreferencesPage()
+    dialog.add(page)
+    group = Adw.PreferencesGroup(
+        description="Vacío = lo que decida gcloud (tu usuario local u OS Login). "
+                    "Se aplica en la próxima conexión.")
+    user = Adw.EntryRow(title="Usuario remoto", text=settings["user"])
+    key = {"path": settings["key_file"]}
+    key_row = Adw.ActionRow(title="Clave privada")
+
+    def update_key():
+        key_row.set_subtitle(key["path"] or "La de gcloud (~/.ssh/google_compute_engine)")
+        clear.set_visible(bool(key["path"]))
+
+    def choose():
+        fd = Gtk.FileDialog(title="Clave privada SSH")
+
+        def chosen(dlg, result):
+            try:
+                f = dlg.open_finish(result)
+            except Exception:  # noqa: BLE001 - cancelado
+                return
+            if f and f.get_path():
+                key["path"] = f.get_path()
+                update_key()
+
+        fd.open(parent.get_root() if parent else None, None, chosen)
+
+    pick = Gtk.Button(icon_name="document-open-symbolic", valign=Gtk.Align.CENTER,
+                      tooltip_text="Elegir clave")
+    pick.add_css_class("flat")
+    pick.connect("clicked", lambda _b: choose())
+    clear = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
+                       tooltip_text="Usar la de gcloud")
+    clear.add_css_class("flat")
+
+    def do_clear(_b):
+        key["path"] = ""
+        update_key()
+
+    clear.connect("clicked", do_clear)
+    key_row.add_suffix(clear)
+    key_row.add_suffix(pick)
+    update_key()
+    group.add(user)
+    group.add(key_row)
+    page.add(group)
+    dialog.connect("closed", lambda _d: on_done({"user": user.get_text().strip(),
+                                                 "key_file": key["path"]}))
+    dialog.present(parent)

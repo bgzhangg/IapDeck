@@ -19,9 +19,12 @@ def list_instances_cmd(project: str) -> list[str]:
             "--project", project, "--format", "json"]
 
 
-def ssh_cmd(inst: Instance) -> list[str]:
-    return ["gcloud", "compute", "ssh", inst.name,
-            *_location(inst), "--tunnel-through-iap"]
+def ssh_cmd(inst: Instance, user: str = "", key_file: str = "") -> list[str]:
+    target = f"{user}@{inst.name}" if user else inst.name
+    cmd = ["gcloud", "compute", "ssh", target, *_location(inst), "--tunnel-through-iap"]
+    if key_file:
+        cmd += ["--ssh-key-file", key_file]
+    return cmd
 
 
 def tunnel_cmd(inst: Instance, remote_port: int, local_port: int) -> list[str]:
@@ -104,3 +107,23 @@ def reset_windows_password_cmd(inst: Instance, username: str) -> list[str]:
 def parse_reset_windows_password(stdout: str) -> tuple[str, str]:
     data = json.loads(stdout)
     return data["username"], data["password"]
+
+
+def describe_status_cmd(inst: Instance) -> list[str]:
+    return ["gcloud", "compute", "instances", "describe", inst.name,
+            *_location(inst), "--format", "value(status)"]
+
+
+def list_accounts_cmd() -> list[str]:
+    return ["gcloud", "auth", "list", "--format", "json"]
+
+
+def set_account_cmd(account: str) -> list[str]:
+    return ["gcloud", "config", "set", "account", account]
+
+
+def parse_accounts(stdout: str) -> tuple[list[str], str | None]:
+    data = json.loads(stdout or "[]")
+    accounts = [d["account"] for d in data if d.get("account")]
+    active = next((d["account"] for d in data if d.get("status") == "ACTIVE"), None)
+    return accounts, active

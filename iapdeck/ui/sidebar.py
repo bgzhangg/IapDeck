@@ -101,6 +101,7 @@ class InstanceRow(Adw.ActionRow):
                  sensitive=inst.is_running)
             item("Olvidar credenciales", lambda: host.forget_credentials(inst))
         else:
+            item("Opciones de SSH…", lambda: host.edit_ssh_options(inst))
             item("Subir archivos…", lambda: host.upload_files(inst), sensitive=inst.is_running)
             item("Descargar…", lambda: host.download_file(inst), sensitive=inst.is_running)
         item("Abrir túnel a un puerto…", lambda: host.open_tunnel(inst), sensitive=inst.is_running)
@@ -337,6 +338,9 @@ class Sidebar(Gtk.Box):
             row.add_suffix(_flat_button("media-playback-start-symbolic",
                                         "Conectar a todas las VMs del grupo",
                                         lambda n=name: self.connect_group(n)))
+            row.add_suffix(_flat_button("view-grid-symbolic",
+                                        "Abrir las VMs Linux del grupo en mosaico",
+                                        lambda n=name: self.mosaic_group(n)))
             row.add_suffix(_flat_button("user-trash-symbolic", "Eliminar grupo",
                                         lambda n=name: self.delete_group(n)))
             for inst in known:
@@ -388,6 +392,13 @@ class Sidebar(Gtk.Box):
         skipped = len(keys) - len(running)
         if skipped:
             self.host.toast(f"{skipped} VMs del grupo «{group}» no están en ejecución o no se han cargado")
+
+    def mosaic_group(self, group: str):
+        keys = self.config.groups.get(group, [])
+        targets = [self.instances[k] for k in keys
+                   if k in self.instances and self.instances[k].is_running
+                   and not self.instances[k].is_windows]
+        self.host.open_mosaic(f"Mosaico · {group}", targets)
 
     # --- búsqueda -------------------------------------------------------------
     def focus_search(self):

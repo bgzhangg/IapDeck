@@ -18,6 +18,8 @@ RDP_DEFAULTS = {
     "sound": True,
 }
 
+SSH_DEFAULTS = {"user": "", "key_file": ""}
+
 PREF_DEFAULTS = {
     "restore_sessions": "ask",  # ask | always | never
     "auto_refresh_minutes": 2,  # 0 = desactivado
@@ -36,7 +38,8 @@ class Config:
         self._data = data
         self._data.setdefault("projects", [])
         for key, default in (("rdp", {}), ("favorites", []), ("groups", {}),
-                             ("rdp_settings", {}), ("last_sessions", []), ("prefs", {})):
+                             ("rdp_settings", {}), ("last_sessions", []), ("prefs", {}),
+                             ("ssh_settings", {})):
             self._data.setdefault(key, default)
 
     @classmethod
@@ -153,3 +156,11 @@ class Config:
         if name not in PREF_DEFAULTS:
             raise KeyError(name)
         self._data["prefs"][name] = value
+
+    # --- opciones de SSH por VM ----------------------------------------------
+    def ssh_settings(self, key: str) -> dict:
+        stored = self._data["ssh_settings"].get(key, {})
+        return {k: stored.get(k, v) for k, v in SSH_DEFAULTS.items()}
+
+    def set_ssh_settings(self, key: str, settings: dict) -> None:
+        self._data["ssh_settings"][key] = {k: settings.get(k, v) for k, v in SSH_DEFAULTS.items()}

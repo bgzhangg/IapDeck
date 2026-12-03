@@ -133,3 +133,29 @@ def test_reset_windows_password_cmd():
 def test_parse_reset_windows_password():
     out = '{"ip_address": "10.0.0.2", "password": "s3cr#t", "username": "admin"}'
     assert c.parse_reset_windows_password(out) == ("admin", "s3cr#t")
+
+
+def test_ssh_cmd_with_user_and_key():
+    assert c.ssh_cmd(INST, user="deploy", key_file="/home/u/.ssh/id_ed25519") == [
+        "gcloud", "compute", "ssh", "deploy@vm-1",
+        "--zone", "us-central1-a", "--project", "p1", "--tunnel-through-iap",
+        "--ssh-key-file", "/home/u/.ssh/id_ed25519",
+    ]
+
+
+def test_describe_status_cmd():
+    assert c.describe_status_cmd(INST) == [
+        "gcloud", "compute", "instances", "describe", "vm-1",
+        "--zone", "us-central1-a", "--project", "p1", "--format", "value(status)",
+    ]
+
+
+def test_accounts_cmds():
+    assert c.list_accounts_cmd() == ["gcloud", "auth", "list", "--format", "json"]
+    assert c.set_account_cmd("a@b.c") == ["gcloud", "config", "set", "account", "a@b.c"]
+
+
+def test_parse_accounts():
+    out = '[{"account": "a@x.com", "status": "ACTIVE"}, {"account": "b@y.com", "status": ""}]'
+    assert c.parse_accounts(out) == (["a@x.com", "b@y.com"], "a@x.com")
+    assert c.parse_accounts("[]") == ([], None)

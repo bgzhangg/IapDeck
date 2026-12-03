@@ -93,3 +93,43 @@ def test_rdp_fixed_size_scale_drive_nosound():
     assert "/scale:140" in lines and "/scale-desktop:140" in lines
     assert "/drive:Linux,/home/u/Mis Documentos" in lines
     assert "/sound" not in lines
+
+
+def test_scp_upload_cmd():
+    assert c.scp_upload_cmd(INST, ["/home/u/a b.txt", "/home/u/dir"], "~/subidas") == [
+        "gcloud", "compute", "scp", "--recurse", "/home/u/a b.txt", "/home/u/dir",
+        "vm-1:~/subidas", "--zone", "us-central1-a", "--project", "p1", "--tunnel-through-iap",
+    ]
+
+
+def test_scp_download_cmd():
+    assert c.scp_download_cmd(INST, "/var/log/syslog", "/home/u/Descargas") == [
+        "gcloud", "compute", "scp", "--recurse", "vm-1:/var/log/syslog", "/home/u/Descargas",
+        "--zone", "us-central1-a", "--project", "p1", "--tunnel-through-iap",
+    ]
+
+
+def test_serial_output_cmd():
+    assert c.serial_output_cmd(INST, 0) == [
+        "gcloud", "compute", "instances", "get-serial-port-output", "vm-1",
+        "--zone", "us-central1-a", "--project", "p1", "--start", "0",
+    ]
+
+
+def test_parse_serial_next_start():
+    stderr = ("\nSpecify --start=40517 in the next get-serial-port-output invocation "
+              "to get only the new output starting from here.\n")
+    assert c.parse_serial_next_start(stderr) == 40517
+    assert c.parse_serial_next_start("nada") is None
+
+
+def test_reset_windows_password_cmd():
+    assert c.reset_windows_password_cmd(INST, "admin") == [
+        "gcloud", "compute", "reset-windows-password", "vm-1", "--user", "admin",
+        "--zone", "us-central1-a", "--project", "p1", "--quiet", "--format", "json",
+    ]
+
+
+def test_parse_reset_windows_password():
+    out = '{"ip_address": "10.0.0.2", "password": "s3cr#t", "username": "admin"}'
+    assert c.parse_reset_windows_password(out) == ("admin", "s3cr#t")

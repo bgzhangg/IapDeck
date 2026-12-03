@@ -94,10 +94,17 @@ class InstanceRow(Adw.ActionRow):
         item("Añadir a un grupo…", lambda: host.ask_group(inst))
         if group:
             item(f"Quitar del grupo «{group}»", lambda: sidebar.remove_from_group(group, inst))
+        separator()
         if inst.is_windows:
-            separator()
             item("Opciones de RDP…", lambda: host.edit_rdp_options(inst))
+            item("Restablecer contraseña…", lambda: host.reset_windows_password(inst),
+                 sensitive=inst.is_running)
             item("Olvidar credenciales", lambda: host.forget_credentials(inst))
+        else:
+            item("Subir archivos…", lambda: host.upload_files(inst), sensitive=inst.is_running)
+            item("Descargar…", lambda: host.download_file(inst), sensitive=inst.is_running)
+        item("Abrir túnel a un puerto…", lambda: host.open_tunnel(inst), sensitive=inst.is_running)
+        item("Ver puerto serie", lambda: host.show_serial(inst))
         separator()
         item("Encender", lambda: host.instance_action(inst, "start"), sensitive=not inst.is_running)
         item("Reiniciar", lambda: host.instance_action(inst, "reset"), sensitive=inst.is_running)

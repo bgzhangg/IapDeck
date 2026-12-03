@@ -302,3 +302,113 @@ def edit_preferences(parent: Gtk.Widget, config, on_changed: Callable[[], None])
                         (font, "notify::value")):
         row.connect(signal, save)
     dialog.present(parent)
+
+
+def ask_text(parent: Gtk.Widget, heading: str, body: str, label: str, default: str,
+             action_label: str, on_done: Callable[[str], None]) -> None:
+    """Pide un texto (p. ej. una ruta remota)."""
+    dialog = Adw.AlertDialog(heading=heading, body=body)
+    entry = Adw.EntryRow(title=label, text=default)
+    group = Adw.PreferencesGroup()
+    group.add(entry)
+    dialog.set_extra_child(group)
+    dialog.add_response("cancel", "Cancelar")
+    dialog.add_response("ok", action_label)
+    dialog.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_default_response("ok")
+    dialog.set_close_response("cancel")
+    done = {"called": False}
+
+    def finish(ok: bool):
+        if not done["called"]:
+            done["called"] = True
+            if ok and entry.get_text().strip():
+                on_done(entry.get_text().strip())
+
+    def activate(_e):
+        finish(True)
+        dialog.close()
+
+    entry.connect("entry-activated", activate)
+    dialog.connect("response", lambda _d, r: finish(r == "ok"))
+    dialog.present(parent)
+    entry.grab_focus()
+
+
+COMMON_PORTS = [(22, "SSH"), (80, "HTTP"), (443, "HTTPS"), (3306, "MySQL"),
+                (5432, "PostgreSQL"), (6379, "Redis"), (8080, "HTTP alternativo"),
+                (3389, "RDP"), (5985, "WinRM")]
+
+
+def ask_tunnel(parent: Gtk.Widget, inst: Instance,
+               on_done: Callable[[int, int | None], None]) -> None:
+    """on_done(puerto_remoto, puerto_local o None para automático)."""
+    dialog = Adw.AlertDialog(heading=f"Túnel a {inst.name}",
+                             body="Reenvía un puerto local a un puerto de la VM a través de IAP.")
+    group = Adw.PreferencesGroup()
+    preset = Adw.ComboRow(title="Servicio",
+                          model=Gtk.StringList.new([f"{n} ({p})" for p, n in COMMON_PORTS]
+                                                   + ["Otro"]))
+    remote = Adw.SpinRow.new_with_range(1, 65535, 1)
+    remote.set_title("Puerto en la VM")
+    remote.set_value(COMMON_PORTS[0][0])
+    local = Adw.SpinRow.new_with_range(0, 65535, 1)
+    local.set_title("Puerto local")
+    local.set_subtitle("0 = elegir uno libre automáticamente")
+    for row in (preset, remote, local):
+        group.add(row)
+    dialog.set_extra_child(group)
+
+    def on_preset(*_a):
+        idx = preset.get_selected()
+        if idx < len(COMMON_PORTS):
+            remote.set_value(COMMON_PORTS[idx][0])
+
+    preset.connect("notify::selected", on_preset)
+    dialog.add_response("cancel", "Cancelar")
+    dialog.add_response("open", "Abrir túnel")
+    dialog.set_response_appearance("open", Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_default_response("open")
+    dialog.set_close_response("cancel")
+
+    def on_response(_d, r):
+        if r == "open":
+            on_done(int(remote.get_value()), int(local.get_value()) or None)
+
+    dialog.connect("response", on_response)
+    dialog.present(parent)
+
+
+def ask_reset_password(parent: Gtk.Widget, inst: Instance, username: str,
+                       on_done: Callable[[str], None]) -> None:
+    ask_text(parent, f"Restablecer contraseña en {inst.name}",
+             "Se generará una contraseña nueva para el usuario de Windows indicado. "
+             "Si el usuario no existe, se creará como administrador.\n\n"
+             "Si el usuario ya existe y cifró archivos con EFS, perderá el acceso a ellos.",
+             "Usuario de Windows", username, "Restablecer", on_done)
+
+
+def show_password(parent: Gtk.Widget, inst: Instance, username: str, password: str,
+                  saved: bool) -> None:
+    dialog = Adw.AlertDialog(
+        heading="Contraseña restablecida",
+        body=f"Credenciales nuevas para {inst.name}."
+             + (" Se guardaron en el llavero y se usarán al conectar." if saved else ""))
+    group = Adw.PreferencesGroup()
+    user_row = Adw.ActionRow(title="Usuario", subtitle=username, subtitle_selectable=True)
+    pass_row = Adw.ActionRow(title="Contraseña", subtitle=password, subtitle_selectable=True)
+    copy = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER,
+                      tooltip_text="Copiar contraseña")
+    copy.add_css_class("flat")
+
+    def do_copy(_b):
+        from gi.repository import Gdk
+        Gdk.Display.get_default().get_clipboard().set(password)
+
+    copy.connect("clicked", do_copy)
+    pass_row.add_suffix(copy)
+    group.add(user_row)
+    group.add(pass_row)
+    dialog.set_extra_child(group)
+    dialog.add_response("close", "Cerrar")
+    dialog.present(parent)

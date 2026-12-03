@@ -19,6 +19,10 @@ pensado para trabajar con muchas VMs en paralelo. Inspirado en IAP Desktop
 - **Opciones de RDP por VM**: ajustar a la ventana, pantalla completa (con todos los monitores)
   o tamaño fijo, escala 100/140/180 %, carpeta local compartida y sonido.
 - **Actualización automática** de la lista de VMs (configurable).
+- **Transferencia de archivos** (VMs Linux): subir y descargar por SCP a través de IAP.
+- **Túneles a cualquier puerto** (PostgreSQL, MySQL, HTTP…) para usar con tus propias herramientas.
+- **Puerto serie**: ver (y seguir en vivo) la salida de la consola serie, útil si la VM no arranca.
+- **Restablecer la contraseña de Windows**: crea o restablece el usuario y guarda las credenciales.
 
 ## Instalación (Bazzite / Fedora Atomic)
 
@@ -62,7 +66,7 @@ La configuración se guarda en `~/.config/iapdeck/config.json`.
 
 - GTK 4 no puede incrustar ventanas externas, así que RDP se abre en una ventana de
   FreeRDP aparte (con resolución dinámica y portapapeles).
-- Sin transferencia de archivos ni registro del puerto serie (por ahora).
+- En VMs Windows la transferencia de archivos se hace con la carpeta compartida de RDP.
 
 ## Desarrollo
 

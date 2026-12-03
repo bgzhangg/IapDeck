@@ -5,15 +5,18 @@ from __future__ import annotations
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from .. import secrets
-from ..commands import instance_action_cmd
+from ..commands import (instance_action_cmd, parse_reset_windows_password,
+                        reset_windows_password_cmd, scp_download_cmd, scp_upload_cmd)
 from ..config import Config
 from ..model import Instance
-from .async_util import run_command_async
+from .async_util import run_command, run_command_async, run_in_thread
 from . import dialogs
 from .dialogs import ask_project, confirm
 from .rdp_page import RdpPage
 from .sidebar import Sidebar
+from .serial_page import SerialPage
 from .ssh_page import SshPage, TerminalPage
+from .tunnel_page import TunnelPage
 
 ACTION_TEXT = {
     "start": ("Encender", "Encendiendo"),
@@ -176,6 +179,101 @@ class Window(Adw.ApplicationWindow):
 
         dialogs.edit_rdp_options(self, inst, self.config.rdp_settings(inst.key), save)
 
+    # --- herramientas por VM --------------------------------------------------
+    def upload_files(self, inst: Instance):
+        fd = Gtk.FileDialog(title=f"Subir archivos a {inst.name}")
+
+        def chosen(dlg, result):
+            try:
+                files = dlg.open_multiple_finish(result)
+            except GLib.Error:
+                return
+            paths = [f.get_path() for f in files if f.get_path()]
+            if not paths:
+                return
+            dialogs.ask_text(self, f"Subir a {inst.name}",
+                             f"{len(paths)} elemento(s). ¿En qué carpeta de la VM?",
+                             "Carpeta remota", "~/", "Subir",
+                             lambda remote: self._transfer(
+                                 scp_upload_cmd(inst, paths, remote),
+                                 f"Subiendo {len(paths)} elemento(s) a {inst.name}…",
+                                 f"Subida a {inst.name}:{remote} completada"))
+
+        fd.open_multiple(self, None, chosen)
+
+    def download_file(self, inst: Instance):
+        def got_remote(remote):
+            fd = Gtk.FileDialog(title="Carpeta local de destino")
+
+            def chosen(dlg, result):
+                try:
+                    folder = dlg.select_folder_finish(result)
+                except GLib.Error:
+                    return
+                if folder and folder.get_path():
+                    self._transfer(scp_download_cmd(inst, remote, folder.get_path()),
+                                   f"Descargando {remote} de {inst.name}…",
+                                   f"Descargado en {folder.get_path()}")
+
+            fd.select_folder(self, None, chosen)
+
+        dialogs.ask_text(self, f"Descargar de {inst.name}",
+                         "Ruta del archivo o carpeta en la VM.", "Ruta remota", "~/",
+                         "Elegir destino…", got_remote)
+
+    def _transfer(self, cmd: list[str], progress: str, done_text: str):
+        self.toast(progress)
+
+        def done(_out, err):
+            if err:
+                self.toast(f"Error en la transferencia: {err}")
+            else:
+                self.toast(done_text)
+
+        run_in_thread(lambda: run_command(cmd, timeout=None), done)
+
+    def show_serial(self, inst: Instance):
+        self._add_tab(SerialPage(inst), f"{inst.name} (serie)", "text-x-generic-symbolic",
+                      tooltip=f"Puerto serie de {inst.name} · {inst.project}")
+
+    def open_tunnel(self, inst: Instance):
+        inst = self.sidebar.current(inst)
+
+        def chosen(remote, local):
+            self._add_tab(TunnelPage(inst, remote, local), f"{inst.name}:{remote}",
+                          "network-transmit-receive-symbolic",
+                          tooltip=f"Túnel IAP a {inst.name}:{remote}")
+
+        dialogs.ask_tunnel(self, inst, chosen)
+
+    def reset_windows_password(self, inst: Instance):
+        username = self.config.rdp_user(inst.key)["username"]
+
+        def chosen(user):
+            self.toast(f"Restableciendo la contraseña de {user} en {inst.name}…")
+
+            def done(out, err):
+                if err:
+                    self.toast(f"No se pudo restablecer la contraseña: {err}")
+                    return
+                try:
+                    new_user, password = parse_reset_windows_password(out)
+                except (ValueError, KeyError) as exc:
+                    self.toast(f"Respuesta inesperada de gcloud: {exc}")
+                    return
+                self.config.set_rdp_user(inst.key, new_user, "")
+                self.config.save()
+                saved = True
+                try:
+                    secrets.store(inst.key, password)
+                except Exception:  # noqa: BLE001
+                    saved = False
+                dialogs.show_password(self, inst, new_user, password, saved)
+
+            run_command_async(reset_windows_password_cmd(inst, user), done)
+
+        dialogs.ask_reset_password(self, inst, username, chosen)
+
     def forget_credentials(self, inst: Instance):
         secrets.clear(inst.key)
         self.toast(f"Credenciales de {inst.name} olvidadas")
@@ -253,7 +351,7 @@ class Window(Adw.ApplicationWindow):
 
     def _on_close_request(self, _win):
         pages = self._pages()
-        self.config.set_last_sessions([p.inst for p in pages if hasattr(p, "inst")])
+        self.config.set_last_sessions([p.inst for p in pages if isinstance(p, (SshPage, RdpPage))])
         self.config.save()
         for page in pages:
             page.close()
@@ -276,7 +374,7 @@ class Window(Adw.ApplicationWindow):
 
     def restore_sessions(self):
         self.restore_banner.set_revealed(False)
-        open_keys = {p.inst.key for p in self._pages() if hasattr(p, "inst")}
+        open_keys = {p.inst.key for p in self._pages() if isinstance(p, (SshPage, RdpPage))}
         for inst in self.config.last_sessions():
             if inst.key not in open_keys:
                 self.open_session(inst)

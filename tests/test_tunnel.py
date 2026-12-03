@@ -41,3 +41,10 @@ def test_timeout_raises():
     with pytest.raises(TunnelError):
         t.start(timeout=1)
     assert not t.alive
+
+
+def test_start_with_preferred_local_port():
+    want = free_port()
+    t = IapTunnel(lambda port: [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"])
+    assert t.start(timeout=10, local_port=want) == want
+    t.stop()

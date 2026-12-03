@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import re
+
 from .model import Instance
 
 _ACTIONS = {"start", "stop", "reset"}
@@ -67,3 +70,37 @@ def rdp_args(host: str, port: int, username: str, password: str,
 
 def rdp_cmd() -> list[str]:
     return ["xfreerdp", "/args-from:stdin"]
+
+
+def _iap(inst: Instance) -> list[str]:
+    return [*_location(inst), "--tunnel-through-iap"]
+
+
+def scp_upload_cmd(inst: Instance, local_paths: list[str], remote_dir: str) -> list[str]:
+    return ["gcloud", "compute", "scp", "--recurse", *local_paths,
+            f"{inst.name}:{remote_dir}", *_iap(inst)]
+
+
+def scp_download_cmd(inst: Instance, remote_path: str, local_dir: str) -> list[str]:
+    return ["gcloud", "compute", "scp", "--recurse", f"{inst.name}:{remote_path}",
+            local_dir, *_iap(inst)]
+
+
+def serial_output_cmd(inst: Instance, start: int) -> list[str]:
+    return ["gcloud", "compute", "instances", "get-serial-port-output", inst.name,
+            *_location(inst), "--start", str(start)]
+
+
+def parse_serial_next_start(stderr: str) -> int | None:
+    match = re.search(r"--start=(\d+)", stderr)
+    return int(match.group(1)) if match else None
+
+
+def reset_windows_password_cmd(inst: Instance, username: str) -> list[str]:
+    return ["gcloud", "compute", "reset-windows-password", inst.name, "--user", username,
+            *_location(inst), "--quiet", "--format", "json"]
+
+
+def parse_reset_windows_password(stdout: str) -> tuple[str, str]:
+    data = json.loads(stdout)
+    return data["username"], data["password"]

@@ -46,9 +46,9 @@ class IapTunnel:
         self._stderr.seek(0)
         return self._stderr.read().decode(errors="replace").strip()
 
-    def start(self, timeout: float = 30) -> int:
+    def start(self, timeout: float = 30, local_port: int | None = None) -> int:
         self.stop()
-        self.port = free_port()
+        self.port = local_port or free_port()
         self._stderr = tempfile.TemporaryFile()
         self._proc = subprocess.Popen(
             self._cmd_factory(self.port),

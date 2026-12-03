@@ -9,6 +9,7 @@ from ..commands import instance_action_cmd
 from ..config import Config
 from ..model import Instance
 from .async_util import run_command_async
+from . import dialogs
 from .dialogs import ask_project, confirm
 from .rdp_page import RdpPage
 from .sidebar import Sidebar
@@ -29,8 +30,7 @@ class Window(Adw.ApplicationWindow):
         self.set_size_request(360, 300)
 
         # --- barra lateral ---
-        self.sidebar = Sidebar(config, self.open_session, self.instance_action,
-                               self.forget_credentials, self.add_project)
+        self.sidebar = Sidebar(config, self)
         side_header = Adw.HeaderBar()
         side_header.set_title_widget(Adw.WindowTitle(title="IAP Deck"))
         add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Añadir proyecto")
@@ -39,6 +39,13 @@ class Window(Adw.ApplicationWindow):
         refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic",
                                  tooltip_text="Actualizar todo (F5)")
         refresh_btn.connect("clicked", lambda _b: self.sidebar.refresh())
+        main_menu = Gio.Menu()
+        main_menu.append("Preferencias", "win.preferences")
+        main_menu.append("Atajos de teclado", "win.shortcuts")
+        main_menu.append("Acerca de IAP Deck", "win.about")
+        side_header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic",
+                                            menu_model=main_menu, tooltip_text="Menú principal",
+                                            primary=True))
         side_header.pack_end(refresh_btn)
         side_view = Adw.ToolbarView(content=self.sidebar)
         side_view.add_top_bar(side_header)
@@ -72,10 +79,13 @@ class Window(Adw.ApplicationWindow):
         self.banner = Adw.Banner(button_label="Iniciar sesión", revealed=False,
                                  title="No hay una cuenta activa en gcloud.")
         self.banner.connect("button-clicked", lambda _b: self.open_gcloud_login())
+        self.restore_banner = Adw.Banner(button_label="Restaurar", revealed=False)
+        self.restore_banner.connect("button-clicked", lambda _b: self.restore_sessions())
 
         content_view = Adw.ToolbarView(content=self.stack)
         content_view.add_top_bar(content_header)
         content_view.add_top_bar(self.banner)
+        content_view.add_top_bar(self.restore_banner)
         content_view.add_top_bar(tab_bar)
         self.split.set_content(content_view)
 
@@ -91,6 +101,9 @@ class Window(Adw.ApplicationWindow):
         self._update_empty()
         self.connect("close-request", self._on_close_request)
         self.check_account()
+        self._refresh_timer = 0
+        self.schedule_auto_refresh()
+        self._offer_restore()
 
     # --- utilidades -----------------------------------------------------------
     def toast(self, text: str):
@@ -105,6 +118,9 @@ class Window(Adw.ApplicationWindow):
             "toggle-sidebar": (lambda: self.split.set_show_sidebar(
                 not self.split.get_show_sidebar()), ["F9"]),
             "add-project": (self.add_project, ["<Control>n"]),
+            "preferences": (self.show_preferences, ["<Control>comma"]),
+            "shortcuts": (self.show_shortcuts, ["<Control>question"]),
+            "about": (self.show_about, []),
         }
         for name, (cb, accels) in actions.items():
             action = Gio.SimpleAction.new(name, None)
@@ -149,6 +165,17 @@ class Window(Adw.ApplicationWindow):
     def add_project(self):
         ask_project(self, self.sidebar.add_project)
 
+    def ask_group(self, inst: Instance):
+        dialogs.ask_group(self, inst, sorted(self.config.groups, key=str.lower),
+                          lambda name: self.sidebar.add_to_group(name, inst))
+
+    def edit_rdp_options(self, inst: Instance):
+        def save(settings):
+            self.config.set_rdp_settings(inst.key, settings)
+            self.config.save()
+
+        dialogs.edit_rdp_options(self, inst, self.config.rdp_settings(inst.key), save)
+
     def forget_credentials(self, inst: Instance):
         secrets.clear(inst.key)
         self.toast(f"Credenciales de {inst.name} olvidadas")
@@ -178,6 +205,7 @@ class Window(Adw.ApplicationWindow):
 
     # --- sesiones -------------------------------------------------------------
     def open_session(self, inst: Instance):
+        inst = self.sidebar.current(inst)
         if not inst.is_running:
             confirm(self, f"{inst.name} no está en ejecución",
                     "¿Quieres encenderla? Podrás conectarte cuando termine de arrancar.",
@@ -187,7 +215,7 @@ class Window(Adw.ApplicationWindow):
             page = RdpPage(inst, self.config)
             icon = "computer-symbolic"
         else:
-            page = SshPage(inst)
+            page = SshPage(inst, self.config.pref("terminal_font_size"))
             icon = "utilities-terminal-symbolic"
         self._add_tab(page, inst.name, icon, tooltip=f"{inst.name} · {inst.project}")
 
@@ -219,8 +247,87 @@ class Window(Adw.ApplicationWindow):
         view.close_page_finish(tab, True)
         return True
 
+    def _pages(self):
+        return [self.tab_view.get_nth_page(i).get_child()
+                for i in range(self.tab_view.get_n_pages())]
+
     def _on_close_request(self, _win):
-        for i in range(self.tab_view.get_n_pages()):
-            self.tab_view.get_nth_page(i).get_child().close()
+        pages = self._pages()
+        self.config.set_last_sessions([p.inst for p in pages if hasattr(p, "inst")])
+        self.config.save()
+        for page in pages:
+            page.close()
         return False
+
+    # --- restaurar sesiones ---------------------------------------------------
+    def _offer_restore(self):
+        sessions = self.config.last_sessions()
+        mode = self.config.pref("restore_sessions")
+        if not sessions or mode == "never":
+            return
+        if mode == "always":
+            GLib.idle_add(lambda: self.restore_sessions() and False)
+            return
+        names = ", ".join(i.name for i in sessions[:4]) + ("…" if len(sessions) > 4 else "")
+        self.restore_banner.set_title(
+            f"¿Restaurar {len(sessions)} {'sesiones' if len(sessions) != 1 else 'sesión'} "
+            f"de la última vez? ({names})")
+        self.restore_banner.set_revealed(True)
+
+    def restore_sessions(self):
+        self.restore_banner.set_revealed(False)
+        open_keys = {p.inst.key for p in self._pages() if hasattr(p, "inst")}
+        for inst in self.config.last_sessions():
+            if inst.key not in open_keys:
+                self.open_session(inst)
+
+    # --- actualización automática -----------------------------------------------
+    def schedule_auto_refresh(self):
+        if self._refresh_timer:
+            GLib.source_remove(self._refresh_timer)
+            self._refresh_timer = 0
+        minutes = self.config.pref("auto_refresh_minutes")
+        if minutes:
+            def tick():
+                self.sidebar.refresh()
+                return True
+
+            self._refresh_timer = GLib.timeout_add_seconds(int(minutes * 60), tick)
+
+    # --- preferencias y ayuda ---------------------------------------------------
+    def show_preferences(self):
+        def changed():
+            self.schedule_auto_refresh()
+            size = self.config.pref("terminal_font_size")
+            for page in self._pages():
+                if hasattr(page, "set_font_size"):
+                    page.set_font_size(size)
+
+        dialogs.edit_preferences(self, self.config, changed)
+
+    def show_shortcuts(self):
+        dialog = Adw.AlertDialog(heading="Atajos de teclado")
+        group = Adw.PreferencesGroup()
+        for keys, text in (("Ctrl+N", "Añadir proyecto"), ("Ctrl+F", "Buscar VMs"),
+                           ("F5", "Actualizar la lista"), ("Ctrl+W", "Cerrar pestaña"),
+                           ("F9", "Mostrar u ocultar la barra lateral"),
+                           ("Ctrl+,", "Preferencias"),
+                           ("Ctrl+Shift+C / V", "Copiar / pegar en la terminal"),
+                           ("Ctrl+clic", "Abrir enlace en la terminal")):
+            row = Adw.ActionRow(title=text)
+            label = Gtk.Label(label=keys)
+            label.add_css_class("dim-label")
+            row.add_suffix(label)
+            group.add(row)
+        dialog.set_extra_child(group)
+        dialog.add_response("close", "Cerrar")
+        dialog.present(self)
+
+    def show_about(self):
+        Adw.AboutDialog(
+            application_name="IAP Deck", application_icon="network-wired-symbolic",
+            version="0.2.0", license_type=Gtk.License.APACHE_2_0,
+            comments="Conexiones SSH y RDP a VMs de Google Cloud mediante IAP.",
+            website="https://github.com/bgzhangg/iap-desktop-fedora",
+        ).present(self)
 

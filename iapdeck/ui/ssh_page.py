@@ -14,10 +14,14 @@ URL_REGEX = r"https?://[^\s\"'<>]+"
 PCRE2_MULTILINE = 0x00000400
 
 
-def make_terminal() -> Vte.Terminal:
+def terminal_font(size: int) -> Pango.FontDescription:
+    return Pango.FontDescription.from_string(f"Monospace {int(size)}")
+
+
+def make_terminal(font_size: int = 11) -> Vte.Terminal:
     term = Vte.Terminal(vexpand=True, hexpand=True)
     term.set_scrollback_lines(10000)
-    term.set_font(Pango.FontDescription.from_string("Monospace 11"))
+    term.set_font(terminal_font(font_size))
     term.set_mouse_autohide(True)
 
     # Enlaces clicables (Ctrl+clic), útil p. ej. para `gcloud auth login`.
@@ -61,7 +65,7 @@ def make_terminal() -> Vte.Terminal:
 class TerminalPage(Gtk.Box):
     """Pestaña genérica que ejecuta un comando en una terminal y permite relanzarlo."""
 
-    def __init__(self, argv: list[str], title: str):
+    def __init__(self, argv: list[str], title: str, font_size: int = 11):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.argv = argv
         self.title = title
@@ -72,7 +76,7 @@ class TerminalPage(Gtk.Box):
         self.banner.connect("button-clicked", lambda _b: self.connect_session())
         self.append(self.banner)
 
-        self.terminal = make_terminal()
+        self.terminal = make_terminal(font_size)
         self.terminal.connect("child-exited", self._on_child_exited)
         self.append(self.terminal)
 
@@ -110,6 +114,9 @@ class TerminalPage(Gtk.Box):
     def focus(self):
         self.terminal.grab_focus()
 
+    def set_font_size(self, size: int):
+        self.terminal.set_font(terminal_font(size))
+
     def close(self):
         if self.pid:
             try:
@@ -120,6 +127,6 @@ class TerminalPage(Gtk.Box):
 
 
 class SshPage(TerminalPage):
-    def __init__(self, inst: Instance):
-        super().__init__(ssh_cmd(inst), inst.name)
+    def __init__(self, inst: Instance, font_size: int = 11):
+        super().__init__(ssh_cmd(inst), inst.name, font_size)
         self.inst = inst

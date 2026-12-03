@@ -102,3 +102,203 @@ def confirm(parent: Gtk.Widget, heading: str, body: str, action_label: str,
     dialog.set_close_response("cancel")
     dialog.connect("response", lambda _d, r: r == "yes" and on_yes())
     dialog.present(parent)
+
+
+def ask_group(parent: Gtk.Widget, inst: Instance, existing: list[str],
+              on_done: Callable[[str], None]) -> None:
+    dialog = Adw.AlertDialog(heading=f"Añadir {inst.name} a un grupo",
+                             body="Elige un grupo existente o escribe uno nuevo.")
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    done = {"called": False}
+
+    def finish(name: str | None):
+        if done["called"]:
+            return
+        done["called"] = True
+        if name and name.strip():
+            on_done(name.strip())
+
+    if existing:
+        groups = Adw.PreferencesGroup(title="Grupos existentes")
+        for name in existing:
+            row = Adw.ActionRow(title=name, activatable=True)
+            row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+
+            def chosen(_r, n=name):
+                finish(n)
+                dialog.close()
+
+            row.connect("activated", chosen)
+            groups.add(row)
+        box.append(groups)
+
+    new_group = Adw.PreferencesGroup(title="Nuevo grupo" if existing else "")
+    entry = Adw.EntryRow(title="Nombre del grupo")
+    new_group.add(entry)
+    box.append(new_group)
+    dialog.set_extra_child(box)
+    dialog.add_response("cancel", "Cancelar")
+    dialog.add_response("add", "Añadir")
+    dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_close_response("cancel")
+    dialog.set_default_response("add")
+
+    def activate(_e):
+        finish(entry.get_text())
+        dialog.close()
+
+    entry.connect("entry-activated", activate)
+    dialog.connect("response", lambda _d, r: finish(entry.get_text() if r == "add" else None))
+    dialog.present(parent)
+    entry.grab_focus()
+
+
+def _combo(title: str, labels: list[str], selected: int, subtitle: str = "") -> Adw.ComboRow:
+    row = Adw.ComboRow(title=title, subtitle=subtitle, model=Gtk.StringList.new(labels))
+    row.set_selected(max(selected, 0))
+    return row
+
+
+DISPLAY_MODES = [("dynamic", "Ajustar a la ventana"), ("fullscreen", "Pantalla completa"),
+                 ("fixed", "Tamaño fijo")]
+SCALES = [100, 140, 180]
+
+
+def edit_rdp_options(parent: Gtk.Widget, inst: Instance, settings: dict,
+                     on_done: Callable[[dict], None]) -> None:
+    """Edita las opciones de RDP de una VM; on_done(settings) al cerrar."""
+    dialog = Adw.PreferencesDialog(title=f"Opciones de RDP · {inst.name}")
+    page = Adw.PreferencesPage()
+    dialog.add(page)
+
+    display_group = Adw.PreferencesGroup(
+        title="Pantalla", description="Se aplica en la próxima conexión.")
+    modes = [m for m, _ in DISPLAY_MODES]
+    mode_row = _combo("Modo", [l for _, l in DISPLAY_MODES],
+                      modes.index(settings["display"]) if settings["display"] in modes else 0)
+    width = Adw.SpinRow.new_with_range(640, 7680, 1)
+    width.set_title("Ancho")
+    width.set_value(settings["width"])
+    height = Adw.SpinRow.new_with_range(480, 4320, 1)
+    height.set_title("Alto")
+    height.set_value(settings["height"])
+    multimon = Adw.SwitchRow(title="Usar todos los monitores", active=settings["multimon"],
+                             subtitle="Solo en pantalla completa")
+    scale_row = _combo("Escala", [f"{s} %" for s in SCALES],
+                       SCALES.index(settings["scale"]) if settings["scale"] in SCALES else 0,
+                       subtitle="Útil en pantallas de alta densidad")
+    for row in (mode_row, width, height, multimon, scale_row):
+        display_group.add(row)
+    page.add(display_group)
+
+    def sync(*_a):
+        mode = modes[mode_row.get_selected()]
+        width.set_sensitive(mode == "fixed")
+        height.set_sensitive(mode == "fixed")
+        multimon.set_sensitive(mode == "fullscreen")
+
+    mode_row.connect("notify::selected", sync)
+    sync()
+
+    res_group = Adw.PreferencesGroup(title="Recursos locales")
+    drive = {"path": settings["drive"]}
+    drive_row = Adw.ActionRow(title="Carpeta compartida")
+
+    def update_drive_row():
+        drive_row.set_subtitle(drive["path"] or "Ninguna — aparece en la VM como «Linux»")
+        clear_btn.set_visible(bool(drive["path"]))
+
+    def choose_folder():
+        fd = Gtk.FileDialog(title="Carpeta para compartir con la VM")
+
+        def chosen(dlg, result):
+            try:
+                folder = dlg.select_folder_finish(result)
+            except Exception:  # noqa: BLE001 - cancelado
+                return
+            if folder and folder.get_path():
+                drive["path"] = folder.get_path()
+                update_drive_row()
+
+        fd.select_folder(parent.get_root() if parent else None, None, chosen)
+
+    choose_btn = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER,
+                            tooltip_text="Elegir carpeta")
+    choose_btn.add_css_class("flat")
+    choose_btn.connect("clicked", lambda _b: choose_folder())
+    clear_btn = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
+                           tooltip_text="No compartir")
+    clear_btn.add_css_class("flat")
+
+    def clear_drive(_b):
+        drive["path"] = ""
+        update_drive_row()
+
+    clear_btn.connect("clicked", clear_drive)
+    drive_row.add_suffix(clear_btn)
+    drive_row.add_suffix(choose_btn)
+    update_drive_row()
+    sound = Adw.SwitchRow(title="Sonido de la VM", active=settings["sound"])
+    res_group.add(drive_row)
+    res_group.add(sound)
+    page.add(res_group)
+
+    def on_closed(_d):
+        on_done({
+            "display": modes[mode_row.get_selected()],
+            "width": int(width.get_value()),
+            "height": int(height.get_value()),
+            "multimon": multimon.get_active(),
+            "scale": SCALES[scale_row.get_selected()],
+            "drive": drive["path"],
+            "sound": sound.get_active(),
+        })
+
+    dialog.connect("closed", on_closed)
+    dialog.present(parent)
+
+
+RESTORE_MODES = [("ask", "Preguntar"), ("always", "Siempre"), ("never", "Nunca")]
+REFRESH_MINUTES = [0, 1, 2, 5, 10]
+
+
+def edit_preferences(parent: Gtk.Widget, config, on_changed: Callable[[], None]) -> None:
+    dialog = Adw.PreferencesDialog(title="Preferencias")
+    page = Adw.PreferencesPage()
+    dialog.add(page)
+
+    sessions = Adw.PreferencesGroup(title="Sesiones")
+    restore_keys = [k for k, _ in RESTORE_MODES]
+    current = config.pref("restore_sessions")
+    restore = _combo("Restaurar sesiones al abrir", [l for _, l in RESTORE_MODES],
+                     restore_keys.index(current) if current in restore_keys else 0,
+                     subtitle="Vuelve a abrir las pestañas de la última vez")
+    sessions.add(restore)
+    page.add(sessions)
+
+    vms = Adw.PreferencesGroup(title="Lista de VMs")
+    minutes = config.pref("auto_refresh_minutes")
+    refresh = _combo("Actualizar automáticamente",
+                     ["Desactivado" if m == 0 else f"Cada {m} min" for m in REFRESH_MINUTES],
+                     REFRESH_MINUTES.index(minutes) if minutes in REFRESH_MINUTES else 0)
+    vms.add(refresh)
+    page.add(vms)
+
+    term = Adw.PreferencesGroup(title="Terminal")
+    font = Adw.SpinRow.new_with_range(8, 28, 1)
+    font.set_title("Tamaño de letra")
+    font.set_value(config.pref("terminal_font_size"))
+    term.add(font)
+    page.add(term)
+
+    def save(*_a):
+        config.set_pref("restore_sessions", restore_keys[restore.get_selected()])
+        config.set_pref("auto_refresh_minutes", REFRESH_MINUTES[refresh.get_selected()])
+        config.set_pref("terminal_font_size", int(font.get_value()))
+        config.save()
+        on_changed()
+
+    for row, signal in ((restore, "notify::selected"), (refresh, "notify::selected"),
+                        (font, "notify::value")):
+        row.connect(signal, save)
+    dialog.present(parent)

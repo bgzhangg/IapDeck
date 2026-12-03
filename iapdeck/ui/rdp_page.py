@@ -109,7 +109,8 @@ class RdpPage(Gtk.Box):
             self.rdp = subprocess.Popen(rdp_cmd(), stdin=subprocess.PIPE,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.rdp.stdin.write(rdp_args("localhost", port, username, password, domain,
-                                          f"{self.inst.name} ({self.inst.project})").encode())
+                                          f"{self.inst.name} ({self.inst.project})",
+                                          self.config.rdp_settings(self.inst.key)).encode())
             self.rdp.stdin.close()
         except (OSError, BrokenPipeError) as exc:
             self.tunnel.stop()

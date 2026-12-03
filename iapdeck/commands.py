@@ -34,14 +34,34 @@ def instance_action_cmd(inst: Instance, action: str) -> list[str]:
 
 
 def rdp_args(host: str, port: int, username: str, password: str,
-             domain: str, title: str) -> str:
+             domain: str, title: str, options: dict | None = None) -> str:
     """Argumentos de FreeRDP, uno por línea, para /args-from:stdin.
 
-    Así la contraseña nunca aparece en argv (visible con `ps`)."""
+    Así la contraseña nunca aparece en argv (visible con `ps`).
+    `options` sigue el formato de config.RDP_DEFAULTS."""
+    opts = options or {}
     args = [f"/v:{host}:{port}", f"/u:{username}", f"/p:{password}"]
     if domain:
         args.append(f"/d:{domain}")
-    args += [f"/title:{title}", "+dynamic-resolution", "/cert:tofu", "+clipboard"]
+    args += [f"/title:{title}", "/cert:tofu", "+clipboard"]
+
+    display = opts.get("display", "dynamic")
+    if display == "fullscreen":
+        args.append("/f")
+        if opts.get("multimon"):
+            args.append("/multimon")
+    elif display == "fixed":
+        args.append(f"/size:{int(opts.get('width', 1920))}x{int(opts.get('height', 1080))}")
+    else:
+        args.append("+dynamic-resolution")
+
+    scale = int(opts.get("scale", 100))
+    if scale in (140, 180):
+        args += [f"/scale:{scale}", f"/scale-desktop:{scale}"]
+    if opts.get("drive"):
+        args.append(f"/drive:Linux,{opts['drive']}")
+    if opts.get("sound", True):
+        args.append("/sound")
     return "\n".join(args) + "\n"
 
 

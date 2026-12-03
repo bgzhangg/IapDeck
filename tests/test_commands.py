@@ -58,3 +58,38 @@ def test_rdp_args_without_domain():
 
 def test_rdp_cmd_has_no_password():
     assert c.rdp_cmd() == ["xfreerdp", "/args-from:stdin"]
+
+
+DEFAULTS = {"display": "dynamic", "width": 1920, "height": 1080, "multimon": False,
+            "scale": 100, "drive": "", "sound": True}
+
+
+def _lines(**opts):
+    return c.rdp_args("localhost", 1, "u", "p", "", "t", {**DEFAULTS, **opts}).splitlines()
+
+
+def test_rdp_default_options():
+    lines = _lines()
+    assert "+dynamic-resolution" in lines
+    assert "/sound" in lines
+    assert not any(l.startswith(("/f", "/size", "/drive", "/scale", "/multimon")) for l in lines)
+
+
+def test_rdp_fullscreen_multimon():
+    lines = _lines(display="fullscreen", multimon=True)
+    assert "/f" in lines and "/multimon" in lines
+    assert "+dynamic-resolution" not in lines
+
+
+def test_rdp_multimon_ignored_when_not_fullscreen():
+    assert "/multimon" not in _lines(multimon=True)
+
+
+def test_rdp_fixed_size_scale_drive_nosound():
+    lines = _lines(display="fixed", width=1600, height=900, scale=140,
+                   drive="/home/u/Mis Documentos", sound=False)
+    assert "/size:1600x900" in lines
+    assert "+dynamic-resolution" not in lines
+    assert "/scale:140" in lines and "/scale-desktop:140" in lines
+    assert "/drive:Linux,/home/u/Mis Documentos" in lines
+    assert "/sound" not in lines

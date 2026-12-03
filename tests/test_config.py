@@ -37,3 +37,64 @@ def test_default_path_uses_xdg(tmp_path, monkeypatch):
     cfg.add_project("p")
     cfg.save()
     assert (tmp_path / "iapdeck" / "config.json").exists()
+
+
+def test_favorites(tmp_path):
+    cfg = Config.load(tmp_path / "c.json")
+    cfg.set_favorite("p/z/a", True)
+    cfg.set_favorite("p/z/a", True)
+    assert cfg.favorites == ["p/z/a"]
+    assert cfg.is_favorite("p/z/a")
+    cfg.set_favorite("p/z/a", False)
+    assert cfg.favorites == []
+
+
+def test_groups(tmp_path):
+    path = tmp_path / "c.json"
+    cfg = Config.load(path)
+    cfg.add_to_group("Cliente X", "p/z/a")
+    cfg.add_to_group("Cliente X", "p/z/b")
+    cfg.add_to_group("Cliente X", "p/z/a")
+    cfg.add_to_group("  ", "p/z/a")
+    cfg.save()
+    cfg = Config.load(path)
+    assert cfg.groups == {"Cliente X": ["p/z/a", "p/z/b"]}
+    assert cfg.groups_of("p/z/b") == ["Cliente X"]
+    cfg.remove_from_group("Cliente X", "p/z/a")
+    cfg.remove_from_group("Cliente X", "p/z/b")
+    assert cfg.groups == {}
+
+
+def test_delete_group(tmp_path):
+    cfg = Config.load(tmp_path / "c.json")
+    cfg.add_to_group("g", "k")
+    cfg.delete_group("g")
+    assert cfg.groups == {}
+
+
+def test_rdp_settings_defaults_and_update(tmp_path):
+    cfg = Config.load(tmp_path / "c.json")
+    s = cfg.rdp_settings("k")
+    assert s == {"display": "dynamic", "width": 1920, "height": 1080, "multimon": False,
+                 "scale": 100, "drive": "", "sound": True}
+    cfg.set_rdp_settings("k", {**s, "display": "fullscreen", "bogus": 1})
+    assert cfg.rdp_settings("k")["display"] == "fullscreen"
+    assert "bogus" not in cfg.rdp_settings("k")
+
+
+def test_last_sessions(tmp_path):
+    from iapdeck.model import Instance
+    cfg = Config.load(tmp_path / "c.json")
+    inst = Instance("p", "z", "a", "RUNNING", "windows")
+    cfg.set_last_sessions([inst, inst])
+    [restored] = cfg.last_sessions()
+    assert (restored.project, restored.zone, restored.name, restored.os) == ("p", "z", "a", "windows")
+
+
+def test_preferences_defaults(tmp_path):
+    cfg = Config.load(tmp_path / "c.json")
+    assert cfg.pref("restore_sessions") == "ask"
+    assert cfg.pref("auto_refresh_minutes") == 2
+    assert cfg.pref("terminal_font_size") == 11
+    cfg.set_pref("auto_refresh_minutes", 0)
+    assert cfg.pref("auto_refresh_minutes") == 0

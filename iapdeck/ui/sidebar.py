@@ -1,9 +1,8 @@
-"""Barra lateral: proyectos → VMs."""
+"""Barra lateral: favoritos, grupos y proyectos → VMs."""
 
 from __future__ import annotations
 
 import json
-from typing import Callable
 
 from gi.repository import Adw, Gtk
 
@@ -25,25 +24,44 @@ STATUS_LABELS = {
 }
 
 
+def _flat_button(icon: str, tooltip: str, callback) -> Gtk.Button:
+    btn = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, tooltip_text=tooltip)
+    btn.add_css_class("flat")
+    btn.connect("clicked", lambda _b: callback())
+    return btn
+
+
 class InstanceRow(Adw.ActionRow):
-    def __init__(self, inst: Instance, sidebar: "Sidebar"):
+    """Fila de una VM. `group` indica que la fila está dentro de ese grupo."""
+
+    def __init__(self, inst: Instance, sidebar: "Sidebar", group: str | None = None,
+                 show_project: bool = False):
         super().__init__(activatable=True)
         self.inst = inst
+        host, config = sidebar.host, sidebar.config
         self.set_title(inst.name)
         self.set_title_lines(1)
-        parts = [STATUS_LABELS.get(inst.status, inst.status.capitalize()), inst.zone]
+        parts = [STATUS_LABELS.get(inst.status, inst.status.capitalize())]
+        parts.append(inst.project if show_project else inst.zone)
         if inst.internal_ip:
             parts.append(inst.internal_ip)
         self.set_subtitle(" · ".join(parts))
         self.set_subtitle_lines(1)
-        self.set_tooltip_text(f"{inst.name} ({'Windows' if inst.is_windows else 'Linux'})")
+        self.set_tooltip_text(f"{inst.name} · {inst.project} · {inst.zone} "
+                              f"({'Windows' if inst.is_windows else 'Linux'})")
 
         icon = Gtk.Image.new_from_icon_name(
             "computer-symbolic" if inst.is_windows else "utilities-terminal-symbolic")
         if not inst.is_running:
-            icon.add_css_class("dim-label")
             self.add_css_class("dim-label")
         self.add_prefix(icon)
+
+        favorite = config.is_favorite(inst.key)
+        if favorite:
+            star = Gtk.Image.new_from_icon_name("starred-symbolic")
+            star.set_tooltip_text("Favorito")
+            star.add_css_class("accent")
+            self.add_suffix(star)
 
         menu = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER,
                               tooltip_text="Acciones")
@@ -61,51 +79,48 @@ class InstanceRow(Adw.ActionRow):
 
             def on_click(_b):
                 pop.popdown()
-                cb(inst)
+                cb()
 
             btn.connect("clicked", on_click)
             box.append(btn)
 
-        item("Conectar", sidebar.on_connect)
-        item("Encender", lambda i: sidebar.on_action(i, "start"), sensitive=not inst.is_running)
-        item("Reiniciar", lambda i: sidebar.on_action(i, "reset"), sensitive=inst.is_running)
-        item("Apagar", lambda i: sidebar.on_action(i, "stop"),
-             destructive=True, sensitive=inst.is_running)
+        def separator():
+            box.append(Gtk.Separator(margin_top=2, margin_bottom=2))
+
+        item("Conectar", lambda: host.open_session(inst))
+        separator()
+        item("Quitar de favoritos" if favorite else "Añadir a favoritos",
+             lambda: sidebar.set_favorite(inst, not favorite))
+        item("Añadir a un grupo…", lambda: host.ask_group(inst))
+        if group:
+            item(f"Quitar del grupo «{group}»", lambda: sidebar.remove_from_group(group, inst))
         if inst.is_windows:
-            item("Olvidar credenciales", sidebar.on_forget_credentials)
+            separator()
+            item("Opciones de RDP…", lambda: host.edit_rdp_options(inst))
+            item("Olvidar credenciales", lambda: host.forget_credentials(inst))
+        separator()
+        item("Encender", lambda: host.instance_action(inst, "start"), sensitive=not inst.is_running)
+        item("Reiniciar", lambda: host.instance_action(inst, "reset"), sensitive=inst.is_running)
+        item("Apagar", lambda: host.instance_action(inst, "stop"),
+             destructive=True, sensitive=inst.is_running)
         self.add_suffix(menu)
 
-        self.connect("activated", lambda _r: sidebar.on_connect(inst))
+        self.connect("activated", lambda _r: host.open_session(inst))
 
     def matches(self, text: str) -> bool:
         return not text or text in self.inst.name.lower() or \
             text in (self.inst.internal_ip or "") or text in self.inst.zone
 
 
-class ProjectRow(Adw.ExpanderRow):
-    def __init__(self, project: str, sidebar: "Sidebar"):
-        super().__init__(title=project, expanded=True)
-        self.project = project
-        self.sidebar = sidebar
+class SectionRow(Adw.ExpanderRow):
+    """Base para filas desplegables con VMs (proyectos, grupos, favoritos)."""
+
+    def __init__(self, title: str, expanded: bool = True):
+        super().__init__(title=title, expanded=expanded)
         self.instance_rows: list[InstanceRow] = []
         self._placeholder: Adw.ActionRow | None = None
 
-        self.spinner = Adw.Spinner(visible=False)
-        self.add_suffix(self.spinner)
-
-        refresh = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER,
-                             tooltip_text="Actualizar")
-        refresh.add_css_class("flat")
-        refresh.connect("clicked", lambda _b: self.load())
-        self.add_suffix(refresh)
-
-        remove = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
-                            tooltip_text="Quitar proyecto")
-        remove.add_css_class("flat")
-        remove.connect("clicked", lambda _b: sidebar.remove_project(project))
-        self.add_suffix(remove)
-
-    def _clear(self):
+    def clear(self):
         for row in self.instance_rows:
             self.remove(row)
         self.instance_rows.clear()
@@ -113,8 +128,8 @@ class ProjectRow(Adw.ExpanderRow):
             self.remove(self._placeholder)
             self._placeholder = None
 
-    def _set_placeholder(self, text: str, error: bool = False):
-        self._placeholder = Adw.ActionRow(title=text, title_lines=3)
+    def set_placeholder(self, text: str, error: bool = False):
+        self._placeholder = Adw.ActionRow(title=text, title_lines=4)
         if error:
             self._placeholder.add_css_class("error")
             self._placeholder.add_prefix(Gtk.Image.new_from_icon_name("dialog-warning-symbolic"))
@@ -122,33 +137,9 @@ class ProjectRow(Adw.ExpanderRow):
             self._placeholder.add_css_class("dim-label")
         self.add_row(self._placeholder)
 
-    def load(self):
-        self.spinner.set_visible(True)
-        self.set_subtitle("Cargando…")
-        run_command_async(list_instances_cmd(self.project), self._on_loaded)
-
-    def _on_loaded(self, stdout, error):
-        self.spinner.set_visible(False)
-        self._clear()
-        if error:
-            self.set_subtitle("Error")
-            self._set_placeholder(str(error), error=True)
-            return
-        try:
-            instances = parse_instances(self.project, json.loads(stdout or "[]"))
-        except ValueError as exc:
-            self.set_subtitle("Error")
-            self._set_placeholder(f"Respuesta inválida de gcloud: {exc}", error=True)
-            return
-        running = sum(i.is_running for i in instances)
-        self.set_subtitle(f"{len(instances)} VMs · {running} en ejecución")
-        if not instances:
-            self._set_placeholder("No hay VMs en este proyecto")
-        for inst in instances:
-            row = InstanceRow(inst, self.sidebar)
-            self.instance_rows.append(row)
-            self.add_row(row)
-        self.apply_filter(self.sidebar.filter_text)
+    def add_instance_row(self, row: InstanceRow):
+        self.instance_rows.append(row)
+        self.add_row(row)
 
     def apply_filter(self, text: str):
         visible = 0
@@ -156,24 +147,79 @@ class ProjectRow(Adw.ExpanderRow):
             show = row.matches(text)
             row.set_visible(show)
             visible += show
-        self.set_visible(not text or visible > 0 or text in self.project.lower())
+        self.set_visible(not text or visible > 0 or text in self.get_title().lower())
         if text and visible:
             self.set_expanded(True)
 
 
+class ProjectRow(SectionRow):
+    def __init__(self, project: str, sidebar: "Sidebar"):
+        super().__init__(project)
+        self.project = project
+        self.sidebar = sidebar
+        self.instances: list[Instance] = []
+        self.loading = False
+
+        self.spinner = Adw.Spinner(visible=False)
+        self.add_suffix(self.spinner)
+        self.add_suffix(_flat_button("view-refresh-symbolic", "Actualizar", self.load))
+        self.add_suffix(_flat_button("user-trash-symbolic", "Quitar proyecto",
+                                     lambda: sidebar.remove_project(project)))
+
+    def load(self):
+        if self.loading:
+            return
+        self.loading = True
+        self.spinner.set_visible(True)
+        if not self.instances:
+            self.set_subtitle("Cargando…")
+        run_command_async(list_instances_cmd(self.project), self._on_loaded)
+
+    def _on_loaded(self, stdout, error):
+        self.loading = False
+        self.spinner.set_visible(False)
+        if error:
+            self.instances = []
+            self.clear()
+            self.set_subtitle("Error")
+            self.set_placeholder(str(error), error=True)
+            self.sidebar.instances_changed(self.project, [])
+            return
+        try:
+            self.instances = parse_instances(self.project, json.loads(stdout or "[]"))
+        except ValueError as exc:
+            self.instances = []
+            self.clear()
+            self.set_subtitle("Error")
+            self.set_placeholder(f"Respuesta inválida de gcloud: {exc}", error=True)
+            return
+        self.populate()
+        self.sidebar.instances_changed(self.project, self.instances)
+
+    def populate(self):
+        self.clear()
+        running = sum(i.is_running for i in self.instances)
+        self.set_subtitle(f"{len(self.instances)} VMs · {running} en ejecución")
+        if not self.instances:
+            self.set_placeholder("No hay VMs en este proyecto")
+        for inst in self.instances:
+            self.add_instance_row(InstanceRow(inst, self.sidebar))
+        self.apply_filter(self.sidebar.filter_text)
+
+
 class Sidebar(Gtk.Box):
-    def __init__(self, config: Config,
-                 on_connect: Callable[[Instance], None],
-                 on_action: Callable[[Instance, str], None],
-                 on_forget_credentials: Callable[[Instance], None],
-                 on_add_project: Callable[[], None]):
+    """`host` es la ventana: open_session, instance_action, forget_credentials,
+    edit_rdp_options, ask_group, add_project, toast."""
+
+    def __init__(self, config: Config, host):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.config = config
-        self.on_connect = on_connect
-        self.on_action = on_action
-        self.on_forget_credentials = on_forget_credentials
+        self.host = host
         self.filter_text = ""
+        self.instances: dict[str, Instance] = {}
         self.project_rows: dict[str, ProjectRow] = {}
+        self.section_rows: list[SectionRow] = []
+        self._section_expanded: dict[str, bool] = {}
 
         self.search = Gtk.SearchEntry(placeholder_text="Buscar VMs…",
                                       margin_start=12, margin_end=12, margin_top=6,
@@ -181,10 +227,14 @@ class Sidebar(Gtk.Box):
         self.search.connect("search-changed", self._on_search)
         self.append(self.search)
 
-        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                margin_start=12, margin_end=12, margin_bottom=12,
-                                valign=Gtk.Align.START)
-        self.list.add_css_class("boxed-list")
+        def boxed_list():
+            lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, margin_start=12,
+                             margin_end=12, margin_bottom=12, valign=Gtk.Align.START)
+            lb.add_css_class("boxed-list")
+            return lb
+
+        self.sections = boxed_list()
+        self.list = boxed_list()
 
         self.empty = Adw.StatusPage(
             icon_name="folder-remote-symbolic", title="Sin proyectos",
@@ -194,10 +244,11 @@ class Sidebar(Gtk.Box):
         add = Gtk.Button(label="Añadir proyecto", halign=Gtk.Align.CENTER)
         add.add_css_class("pill")
         add.add_css_class("suggested-action")
-        add.connect("clicked", lambda _b: on_add_project())
+        add.connect("clicked", lambda _b: host.add_project())
         self.empty.set_child(add)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(self.sections)
         box.append(self.list)
         box.append(self.empty)
         self.append(Gtk.ScrolledWindow(child=box, vexpand=True,
@@ -206,7 +257,9 @@ class Sidebar(Gtk.Box):
         for project in config.projects:
             self._add_row(project)
         self._update_empty()
+        self.rebuild_sections(repopulate_projects=False)
 
+    # --- proyectos ------------------------------------------------------------
     def _update_empty(self):
         has = bool(self.project_rows)
         self.empty.set_visible(not has)
@@ -233,6 +286,7 @@ class Sidebar(Gtk.Box):
             self.list.remove(row)
         self.config.remove_project(project)
         self.config.save()
+        self.instances_changed(project, [])
         self._update_empty()
 
     def refresh(self, project: str | None = None):
@@ -240,10 +294,99 @@ class Sidebar(Gtk.Box):
             if project is None or name == project:
                 row.load()
 
+    def instances_changed(self, project: str, instances: list[Instance]):
+        self.instances = {k: v for k, v in self.instances.items() if v.project != project}
+        self.instances.update({i.key: i for i in instances})
+        self.rebuild_sections(repopulate_projects=False)
+
+    def current(self, inst: Instance) -> Instance:
+        """Versión más reciente conocida de la VM (estado actualizado)."""
+        return self.instances.get(inst.key, inst)
+
+    # --- favoritos y grupos -------------------------------------------------------
+    def _remember_expanded(self):
+        for row in self.section_rows:
+            self._section_expanded[row.get_title()] = row.get_expanded()
+
+    def rebuild_sections(self, repopulate_projects: bool = True):
+        self._remember_expanded()
+        for row in self.section_rows:
+            self.sections.remove(row)
+        self.section_rows.clear()
+
+        favorites = [self.instances[k] for k in self.config.favorites if k in self.instances]
+        if favorites:
+            row = SectionRow("Favoritos", self._section_expanded.get("Favoritos", True))
+            row.add_prefix(Gtk.Image.new_from_icon_name("starred-symbolic"))
+            for inst in favorites:
+                row.add_instance_row(InstanceRow(inst, self, show_project=True))
+            self._add_section(row)
+
+        for name, keys in sorted(self.config.groups.items(), key=lambda g: g[0].lower()):
+            row = SectionRow(name, self._section_expanded.get(name, True))
+            row.add_prefix(Gtk.Image.new_from_icon_name("folder-symbolic"))
+            known = [self.instances[k] for k in keys if k in self.instances]
+            row.set_subtitle(f"{len(keys)} VMs")
+            row.add_suffix(_flat_button("media-playback-start-symbolic",
+                                        "Conectar a todas las VMs del grupo",
+                                        lambda n=name: self.connect_group(n)))
+            row.add_suffix(_flat_button("user-trash-symbolic", "Eliminar grupo",
+                                        lambda n=name: self.delete_group(n)))
+            for inst in known:
+                row.add_instance_row(InstanceRow(inst, self, group=name, show_project=True))
+            if len(known) < len(keys):
+                row.set_placeholder(f"{len(keys) - len(known)} VMs aún no cargadas "
+                                    "o de proyectos no añadidos")
+            self._add_section(row)
+
+        self.sections.set_visible(bool(self.section_rows))
+        if not repopulate_projects:
+            return
+        # Las filas de proyecto también muestran la estrella de favorito.
+        for prow in self.project_rows.values():
+            if prow.instances and not prow.loading:
+                prow.populate()
+
+    def _add_section(self, row: SectionRow):
+        self.section_rows.append(row)
+        self.sections.append(row)
+        row.apply_filter(self.filter_text)
+
+    def set_favorite(self, inst: Instance, favorite: bool):
+        self.config.set_favorite(inst.key, favorite)
+        self.config.save()
+        self.rebuild_sections()
+
+    def add_to_group(self, group: str, inst: Instance):
+        self.config.add_to_group(group, inst.key)
+        self.config.save()
+        self.rebuild_sections()
+
+    def remove_from_group(self, group: str, inst: Instance):
+        self.config.remove_from_group(group, inst.key)
+        self.config.save()
+        self.rebuild_sections()
+
+    def delete_group(self, group: str):
+        self.config.delete_group(group)
+        self.config.save()
+        self.rebuild_sections()
+
+    def connect_group(self, group: str):
+        keys = self.config.groups.get(group, [])
+        targets = [self.instances[k] for k in keys if k in self.instances]
+        running = [i for i in targets if i.is_running]
+        for inst in running:
+            self.host.open_session(inst)
+        skipped = len(keys) - len(running)
+        if skipped:
+            self.host.toast(f"{skipped} VMs del grupo «{group}» no están en ejecución o no se han cargado")
+
+    # --- búsqueda -------------------------------------------------------------
     def focus_search(self):
         self.search.grab_focus()
 
     def _on_search(self, entry):
         self.filter_text = entry.get_text().strip().lower()
-        for row in self.project_rows.values():
+        for row in [*self.section_rows, *self.project_rows.values()]:
             row.apply_filter(self.filter_text)

@@ -12,6 +12,13 @@ pensado para trabajar con muchas VMs en paralelo. Inspirado en IAP Desktop
 - Todas las sesiones que quieras en pestañas; cerrar una pestaña cierra su túnel.
 - Credenciales RDP en el llavero del sistema (KWallet / GNOME Keyring), nunca en la línea de comandos.
 - Encender, apagar y reiniciar VMs desde el menú de cada VM.
+- **Favoritos y grupos**: marca VMs con estrella o agrúpalas («Cliente X», «Producción»)
+  y conéctate a todo un grupo con un clic (▶).
+- **Restaurar sesiones**: al abrir, ofrece reabrir las pestañas de la última vez
+  (Preferencias → Preguntar / Siempre / Nunca).
+- **Opciones de RDP por VM**: ajustar a la ventana, pantalla completa (con todos los monitores)
+  o tamaño fijo, escala 100/140/180 %, carpeta local compartida y sonido.
+- **Actualización automática** de la lista de VMs (configurable).
 
 ## Instalación (Bazzite / Fedora Atomic)
 
@@ -42,6 +49,8 @@ En Fedora Workstation (no atómico) puedes instalar los paquetes directamente y 
 | Actualizar | `F5` |
 | Cerrar pestaña | `Ctrl+W` |
 | Mostrar/ocultar barra lateral | `F9` |
+| Preferencias | `Ctrl+,` |
+| Favoritos, grupos, opciones de RDP | Menú ⋮ de cada VM |
 | Copiar / pegar en terminal | `Ctrl+Shift+C` / `Ctrl+Shift+V`; `Ctrl+clic` abre enlaces |
 
 Requisitos en GCP: regla de firewall que permita `35.235.240.0/20` hacia los puertos 22/3389,

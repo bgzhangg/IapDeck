@@ -17,9 +17,11 @@ from .dialogs import ask_project, confirm
 from .rdp_page import RdpPage
 from .sidebar import Sidebar
 from .mosaic_page import MosaicPage
+from .quick_connect import QuickConnect
 from .serial_page import SerialPage
 from .ssh_page import SshPage, TerminalPage
 from .tunnel_page import TunnelPage
+from .widgets import dot_icon
 
 ACTION_TEXT = {
     "start": ("Encender", "Encendiendo"),
@@ -62,16 +64,13 @@ class Window(Adw.ApplicationWindow):
         self.tab_view.connect("notify::n-pages", self._update_empty)
         tab_bar = Adw.TabBar(view=self.tab_view, autohide=False)
 
-        self.empty = Adw.StatusPage(
-            icon_name="network-wired-symbolic", title="Ninguna sesión abierta",
-            description="Haz doble clic en una VM para conectarte.\n"
-                        "Linux abre una terminal SSH; Windows abre una sesión RDP.",
-            vexpand=True)
+        self.empty = QuickConnect(config, self.sidebar.current, self.open_session,
+                                  self.restore_sessions, lambda: self.sidebar.instances)
         self.stack = Gtk.Stack()
         self.stack.add_named(self.empty, "empty")
         self.stack.add_named(self.tab_view, "tabs")
 
-        self.account_title = Adw.WindowTitle(title="Sesiones")
+        self.account_title = Adw.WindowTitle(title="IAP Deck")
         self.account_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.account_button = Gtk.MenuButton(child=self.account_title,
                                              popover=Gtk.Popover(child=self.account_box),
@@ -89,15 +88,12 @@ class Window(Adw.ApplicationWindow):
         content_header.pack_start(toggle)
 
         self.banner = Adw.Banner(button_label="Iniciar sesión", revealed=False,
-                                 title="No hay una cuenta activa en gcloud.")
+                                 title="No hay una cuenta activa en gcloud")
         self.banner.connect("button-clicked", lambda _b: self.open_gcloud_login())
-        self.restore_banner = Adw.Banner(button_label="Restaurar", revealed=False)
-        self.restore_banner.connect("button-clicked", lambda _b: self.restore_sessions())
 
         content_view = Adw.ToolbarView(content=self.stack)
         content_view.add_top_bar(content_header)
         content_view.add_top_bar(self.banner)
-        content_view.add_top_bar(self.restore_banner)
         content_view.add_top_bar(tab_bar)
         self.split.set_content(content_view)
 
@@ -128,7 +124,7 @@ class Window(Adw.ApplicationWindow):
     def notify(self, title: str, body: str):
         """Notificación del sistema si la ventana no tiene el foco; si no, un aviso."""
         if self.is_active():
-            self.toast(f"{title}: {body}")
+            self.toast(body)
             return
         note = Gio.Notification.new(title)
         note.set_body(body)
@@ -187,10 +183,11 @@ class Window(Adw.ApplicationWindow):
                 return
             account = (out or "").strip().splitlines()
             if account:
-                self.account_title.set_subtitle(account[0])
+                self.account_title.set_title(account[0])
                 self.banner.set_revealed(False)
             else:
-                self.banner.set_title("No hay una cuenta activa en gcloud.")
+                self.account_title.set_title("Sin cuenta activa")
+                self.banner.set_title("No hay una cuenta activa en gcloud")
                 self.banner.set_revealed(True)
 
         run_command_async(cmd, done)
@@ -436,6 +433,7 @@ class Window(Adw.ApplicationWindow):
         tab.set_title(title)
         tab.set_tooltip(GLib.markup_escape_text(tooltip or title))
         tab.set_icon(Gio.ThemedIcon.new(icon))
+        tab.set_indicator_activatable(False)
 
         state = {"was_connected": False}
 
@@ -445,8 +443,10 @@ class Window(Adw.ApplicationWindow):
                 self.notify("Sesión terminada", f"Se cerró la sesión con {title}")
             state["was_connected"] = really
             tab.set_loading(False)
-            tab.set_indicator_icon(None if connected else Gio.ThemedIcon.new("network-offline-symbolic"))
-            tab.set_indicator_tooltip("" if connected else "Desconectado")
+            kind = "running" if really else "transition" if connected else "stopped"
+            tab.set_indicator_icon(dot_icon(kind))
+            tab.set_indicator_tooltip({"running": "Conectado", "transition": "Conectando",
+                                       "stopped": "Desconectado"}[kind])
             if prev:
                 prev(p, connected)
 
@@ -494,6 +494,11 @@ class Window(Adw.ApplicationWindow):
         except OSError:
             pass
 
+    def inventory_changed(self):
+        """La barra lateral cargó VMs o cambió favoritos/grupos."""
+        if hasattr(self, "empty"):
+            self.empty.rebuild()
+
     # --- restaurar sesiones ---------------------------------------------------
     def _offer_restore(self):
         sessions = self.config.last_sessions()
@@ -502,15 +507,9 @@ class Window(Adw.ApplicationWindow):
             return
         if mode == "always":
             GLib.idle_add(lambda: self.restore_sessions() and False)
-            return
-        names = ", ".join(i.name for i in sessions[:4]) + ("…" if len(sessions) > 4 else "")
-        self.restore_banner.set_title(
-            f"¿Restaurar {len(sessions)} {'sesiones' if len(sessions) != 1 else 'sesión'} "
-            f"de la última vez? ({names})")
-        self.restore_banner.set_revealed(True)
+        # En «Preguntar», Conexión rápida ya las muestra con «Restaurar todas».
 
     def restore_sessions(self):
-        self.restore_banner.set_revealed(False)
         open_keys = {p.inst.key for p in self._pages() if isinstance(p, (SshPage, RdpPage))}
         for inst in self.config.last_sessions():
             if inst.key not in open_keys:

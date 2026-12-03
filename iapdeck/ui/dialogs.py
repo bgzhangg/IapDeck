@@ -11,7 +11,7 @@ from ..model import Instance
 
 def ask_project(parent: Gtk.Widget, on_done: Callable[[str], None]) -> None:
     dialog = Adw.AlertDialog(heading="Añadir proyecto",
-                             body="Introduce el ID del proyecto de Google Cloud.")
+                             body="Introduce el ID del proyecto de Google Cloud")
     entry = Adw.EntryRow(title="ID del proyecto")
     group = Adw.PreferencesGroup()
     group.add(entry)
@@ -47,7 +47,7 @@ def ask_rdp_credentials(parent: Gtk.Widget, inst: Instance, username: str, domai
                         on_done: Callable[[tuple | None], None]) -> None:
     """on_done((usuario, contraseña, dominio, recordar)) o on_done(None) si se cancela."""
     dialog = Adw.AlertDialog(heading=f"Conectar a {inst.name}",
-                             body="Credenciales de Windows para la sesión RDP.")
+                             body="Credenciales de Windows para la sesión RDP")
     group = Adw.PreferencesGroup()
     user_row = Adw.EntryRow(title="Usuario", text=username)
     pass_row = Adw.PasswordEntryRow(title="Contraseña")
@@ -107,7 +107,7 @@ def confirm(parent: Gtk.Widget, heading: str, body: str, action_label: str,
 def ask_group(parent: Gtk.Widget, inst: Instance, existing: list[str],
               on_done: Callable[[str], None]) -> None:
     dialog = Adw.AlertDialog(heading=f"Añadir {inst.name} a un grupo",
-                             body="Elige un grupo existente o escribe uno nuevo.")
+                             body="Elige un grupo existente o escribe uno nuevo")
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     done = {"called": False}
 
@@ -172,7 +172,7 @@ def edit_rdp_options(parent: Gtk.Widget, inst: Instance, settings: dict,
     dialog.add(page)
 
     display_group = Adw.PreferencesGroup(
-        title="Pantalla", description="Se aplica en la próxima conexión.")
+        title="Pantalla", description="Se aplica en la próxima conexión")
     modes = [m for m, _ in DISPLAY_MODES]
     mode_row = _combo("Modo", [l for _, l in DISPLAY_MODES],
                       modes.index(settings["display"]) if settings["display"] in modes else 0)
@@ -344,7 +344,7 @@ def ask_tunnel(parent: Gtk.Widget, inst: Instance,
                on_done: Callable[[int, int | None], None]) -> None:
     """on_done(puerto_remoto, puerto_local o None para automático)."""
     dialog = Adw.AlertDialog(heading=f"Túnel a {inst.name}",
-                             body="Reenvía un puerto local a un puerto de la VM a través de IAP.")
+                             body="Reenvía un puerto local a un puerto de la VM a través de IAP")
     group = Adw.PreferencesGroup()
     preset = Adw.ComboRow(title="Servicio",
                           model=Gtk.StringList.new([f"{n} ({p})" for p, n in COMMON_PORTS]
@@ -421,7 +421,7 @@ def edit_ssh_options(parent: Gtk.Widget, inst: Instance, settings: dict,
     dialog.add(page)
     group = Adw.PreferencesGroup(
         description="Vacío = lo que decida gcloud (tu usuario local u OS Login). "
-                    "Se aplica en la próxima conexión.")
+                    "Se aplica en la próxima conexión")
     user = Adw.EntryRow(title="Usuario remoto", text=settings["user"])
     key = {"path": settings["key_file"]}
     key_row = Adw.ActionRow(title="Clave privada")

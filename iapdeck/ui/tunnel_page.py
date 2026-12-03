@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 from ..commands import tunnel_cmd
 from ..model import Instance
 from ..tunnel import IapTunnel
 from .async_util import run_in_thread
+from .session_view import SessionView
 
 
 class TunnelPage(Gtk.Box):
@@ -24,30 +25,27 @@ class TunnelPage(Gtk.Box):
         self.is_connected = False
         self.tunnel = IapTunnel(lambda port: tunnel_cmd(inst, remote_port, port))
 
-        self.status = Adw.StatusPage(icon_name="network-transmit-receive-symbolic", vexpand=True,
-                                     title=f"Túnel a {inst.name}:{remote_port}")
-        self.append(self.status)
-        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
-        self.copy_btn = Gtk.Button(label="Copiar dirección")
-        self.copy_btn.add_css_class("pill")
+        self.view = SessionView("network-transmit-receive-symbolic",
+                                f"{inst.name}:{remote_port}", [
+                                    ("local", "Dirección local"), ("remote", "Destino"),
+                                    ("host", "Equipo")])
+        self.view.set_row("remote", f"{inst.name}:{remote_port} por IAP")
+        self.view.set_row("host", f"{inst.project} · {inst.zone}"
+                          + (f" · {inst.internal_ip}" if inst.internal_ip else ""))
+        self.append(self.view)
+        self.copy_btn = self.view.add_button("Copiar dirección", "suggested-action")
         self.copy_btn.connect("clicked", lambda _b: self._copy())
-        self.start_btn = Gtk.Button(label="Abrir túnel")
-        self.start_btn.add_css_class("pill")
-        self.start_btn.add_css_class("suggested-action")
+        self.start_btn = self.view.add_button("Abrir túnel", "suggested-action")
         self.start_btn.connect("clicked", lambda _b: self.connect_session())
-        self.stop_btn = Gtk.Button(label="Cerrar túnel")
-        self.stop_btn.add_css_class("pill")
-        self.stop_btn.add_css_class("destructive-action")
-        self.stop_btn.connect("clicked", lambda _b: self._stop("Túnel cerrado."))
-        for b in (self.copy_btn, self.start_btn, self.stop_btn):
-            buttons.append(b)
-        self.status.set_child(buttons)
+        self.stop_btn = self.view.add_button("Cerrar túnel")
+        self.stop_btn.connect("clicked", lambda _b: self._stop("Túnel cerrado"))
         self._set_state("Preparando…", busy=True)
 
-    def _set_state(self, text, *, busy=False, connected=False, error=False):
-        self.status.set_description(GLib.markup_escape_text(text))
-        self.status.set_icon_name("dialog-error-symbolic" if error
-                                  else "network-transmit-receive-symbolic")
+    def _set_state(self, text, *, busy=False, connected=False, error=False, port=None):
+        head, _, detail = text.partition("\n")
+        state = "error" if error else "connected" if connected else "busy" if busy else "idle"
+        self.view.set_state(state, head.rstrip(":. "), detail.strip())
+        self.view.set_row("local", f"localhost:{port}" if port else None)
         self.copy_btn.set_visible(connected)
         self.start_btn.set_visible(not busy and not connected)
         self.stop_btn.set_visible(busy or connected)
@@ -74,15 +72,14 @@ class TunnelPage(Gtk.Box):
         if error:
             self._set_state(f"No se pudo abrir el túnel:\n{error}", error=True)
             return
-        self._set_state(f"Escuchando en localhost:{port}\n"
-                        f"Conecta tus herramientas a esa dirección; el tráfico va a "
-                        f"{self.inst.name}:{self.remote_port} por IAP.", connected=True)
+        self._set_state("Escuchando\nConecta tus herramientas a la dirección local",
+                        connected=True, port=port)
         self._watch_id = GLib.timeout_add_seconds(3, self._watch)
 
     def _watch(self):
         if not self.tunnel.alive:
             self._watch_id = 0
-            self._set_state("El túnel se cerró inesperadamente.", error=True)
+            self._set_state("El túnel se cerró inesperadamente", error=True)
             return False
         return True
 

@@ -55,3 +55,14 @@ def test_missing_fields_tolerated():
     assert inst.os == "linux"
     assert inst.internal_ip is None
     assert inst.status == "UNKNOWN"
+
+
+def test_state_kind():
+    def kind(status):
+        [i] = parse_instances("p1", [raw("x", status=status)])
+        return i.state_kind
+    assert kind("RUNNING") == "running"
+    for s in ("PROVISIONING", "STAGING", "STOPPING", "SUSPENDING", "REPAIRING"):
+        assert kind(s) == "transition"
+    for s in ("TERMINATED", "STOPPED", "SUSPENDED", "UNKNOWN"):
+        assert kind(s) == "stopped"

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+TRANSITION_STATES = {"PROVISIONING", "STAGING", "STOPPING", "SUSPENDING", "REPAIRING"}
+
 
 @dataclass(frozen=True)
 class Instance:
@@ -17,6 +19,13 @@ class Instance:
     @property
     def is_running(self) -> bool:
         return self.status == "RUNNING"
+
+    @property
+    def state_kind(self) -> str:
+        """"running" | "transition" | "stopped" — para el punto de estado."""
+        if self.status == "RUNNING":
+            return "running"
+        return "transition" if self.status in TRANSITION_STATES else "stopped"
 
     @property
     def is_windows(self) -> bool:

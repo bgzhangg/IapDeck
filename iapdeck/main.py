@@ -12,6 +12,7 @@ gi.require_version("Secret", "1")
 from gi.repository import Adw, Gio  # noqa: E402
 
 from .config import Config  # noqa: E402
+from .ui.widgets import install_css  # noqa: E402
 from .ui.window import Window  # noqa: E402
 
 APP_ID = "io.github.bgzhangg.IapDeck"
@@ -28,6 +29,10 @@ class Application(Adw.Application):
             if hasattr(win, "shutdown_sessions"):
                 win.shutdown_sessions()
         Adw.Application.do_shutdown(self)
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        install_css()
 
     def do_activate(self):
         win = self.props.active_window or Window(self, self.config)

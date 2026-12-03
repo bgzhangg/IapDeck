@@ -10,6 +10,8 @@ from ..commands import list_instances_cmd
 from ..config import Config
 from ..model import Instance, parse_instances
 from .async_util import run_command_async
+from .dialogs import confirm
+from .widgets import menu_button, status_dot
 
 STATUS_LABELS = {
     "RUNNING": "En ejecución",
@@ -24,95 +26,75 @@ STATUS_LABELS = {
 }
 
 
-def _flat_button(icon: str, tooltip: str, callback) -> Gtk.Button:
-    btn = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, tooltip_text=tooltip)
-    btn.add_css_class("flat")
-    btn.connect("clicked", lambda _b: callback())
-    return btn
-
-
 class InstanceRow(Adw.ActionRow):
     """Fila de una VM. `group` indica que la fila está dentro de ese grupo."""
 
     def __init__(self, inst: Instance, sidebar: "Sidebar", group: str | None = None,
-                 show_project: bool = False):
+                 show_project: bool = False, show_star: bool = True):
         super().__init__(activatable=True)
         self.inst = inst
         host, config = sidebar.host, sidebar.config
+        status = STATUS_LABELS.get(inst.status, inst.status.capitalize())
         self.set_title(inst.name)
         self.set_title_lines(1)
-        parts = [STATUS_LABELS.get(inst.status, inst.status.capitalize())]
-        parts.append(inst.project if show_project else inst.zone)
-        if inst.internal_ip:
-            parts.append(inst.internal_ip)
-        self.set_subtitle(" · ".join(parts))
+        where = inst.project if show_project else inst.zone
+        self.set_subtitle(" · ".join(p for p in (where, inst.internal_ip) if p))
         self.set_subtitle_lines(1)
-        self.set_tooltip_text(f"{inst.name} · {inst.project} · {inst.zone} "
-                              f"({'Windows' if inst.is_windows else 'Linux'})")
+        self.set_tooltip_text(f"{inst.name} · {status}\n{inst.project} · {inst.zone} · "
+                              f"{'Windows' if inst.is_windows else 'Linux'}")
 
+        prefix = Gtk.Box(spacing=10, valign=Gtk.Align.CENTER)
+        prefix.append(status_dot(inst.state_kind, status))
         icon = Gtk.Image.new_from_icon_name(
             "computer-symbolic" if inst.is_windows else "utilities-terminal-symbolic")
+        icon.add_css_class("dim-label")
+        prefix.append(icon)
+        self.add_prefix(prefix)
         if not inst.is_running:
             self.add_css_class("dim-label")
-        self.add_prefix(icon)
 
         favorite = config.is_favorite(inst.key)
-        if favorite:
+        if favorite and show_star:
             star = Gtk.Image.new_from_icon_name("starred-symbolic")
             star.set_tooltip_text("Favorito")
-            star.add_css_class("accent")
+            star.add_css_class("dim-label")
             self.add_suffix(star)
 
-        menu = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER,
-                              tooltip_text="Acciones")
-        menu.add_css_class("flat")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        pop = Gtk.Popover(child=box)
-        menu.set_popover(pop)
-
-        def item(label, cb, *, destructive=False, sensitive=True):
-            btn = Gtk.Button(label=label, sensitive=sensitive)
-            btn.add_css_class("flat")
-            if destructive:
-                btn.add_css_class("error")
-            btn.get_child().set_xalign(0)
-
-            def on_click(_b):
-                pop.popdown()
-                cb()
-
-            btn.connect("clicked", on_click)
-            box.append(btn)
-
-        def separator():
-            box.append(Gtk.Separator(margin_top=2, margin_bottom=2))
-
-        item("Conectar", lambda: host.open_session(inst))
-        separator()
-        item("Quitar de favoritos" if favorite else "Añadir a favoritos",
-             lambda: sidebar.set_favorite(inst, not favorite))
-        item("Añadir a un grupo…", lambda: host.ask_group(inst))
+        running = {"sensitive": inst.is_running}
+        items = [
+            ("Conectar", lambda: host.open_session(inst), {}),
+            None,
+            ("Quitar de favoritos" if favorite else "Añadir a favoritos",
+             lambda: sidebar.set_favorite(inst, not favorite), {}),
+            ("Añadir a un grupo…", lambda: host.ask_group(inst), {}),
+        ]
         if group:
-            item(f"Quitar del grupo «{group}»", lambda: sidebar.remove_from_group(group, inst))
-        separator()
+            items.append((f"Quitar del grupo «{group}»",
+                          lambda: sidebar.remove_from_group(group, inst), {}))
+        items.append(None)
         if inst.is_windows:
-            item("Opciones de RDP…", lambda: host.edit_rdp_options(inst))
-            item("Restablecer contraseña…", lambda: host.reset_windows_password(inst),
-                 sensitive=inst.is_running)
-            item("Olvidar credenciales", lambda: host.forget_credentials(inst))
+            items += [
+                ("Opciones de RDP…", lambda: host.edit_rdp_options(inst), {}),
+                ("Restablecer contraseña…", lambda: host.reset_windows_password(inst), running),
+                ("Olvidar credenciales", lambda: host.forget_credentials(inst), {}),
+            ]
         else:
-            item("Opciones de SSH…", lambda: host.edit_ssh_options(inst))
-            item("Subir archivos…", lambda: host.upload_files(inst), sensitive=inst.is_running)
-            item("Descargar…", lambda: host.download_file(inst), sensitive=inst.is_running)
-        item("Abrir túnel a un puerto…", lambda: host.open_tunnel(inst), sensitive=inst.is_running)
-        item("Ver puerto serie", lambda: host.show_serial(inst))
-        separator()
-        item("Encender", lambda: host.instance_action(inst, "start"), sensitive=not inst.is_running)
-        item("Reiniciar", lambda: host.instance_action(inst, "reset"), sensitive=inst.is_running)
-        item("Apagar", lambda: host.instance_action(inst, "stop"),
-             destructive=True, sensitive=inst.is_running)
-        self.add_suffix(menu)
-
+            items += [
+                ("Opciones de SSH…", lambda: host.edit_ssh_options(inst), {}),
+                ("Subir archivos…", lambda: host.upload_files(inst), running),
+                ("Descargar…", lambda: host.download_file(inst), running),
+            ]
+        items += [
+            ("Abrir túnel a un puerto…", lambda: host.open_tunnel(inst), running),
+            ("Ver puerto serie", lambda: host.show_serial(inst), {}),
+            None,
+            ("Encender", lambda: host.instance_action(inst, "start"),
+             {"sensitive": not inst.is_running}),
+            ("Reiniciar", lambda: host.instance_action(inst, "reset"), running),
+            ("Apagar", lambda: host.instance_action(inst, "stop"),
+             {"sensitive": inst.is_running, "destructive": True}),
+        ]
+        self.add_suffix(menu_button(items))
         self.connect("activated", lambda _r: host.open_session(inst))
 
     def matches(self, text: str) -> bool:
@@ -139,8 +121,9 @@ class SectionRow(Adw.ExpanderRow):
     def set_placeholder(self, text: str, error: bool = False):
         self._placeholder = Adw.ActionRow(title=text, title_lines=4)
         if error:
-            self._placeholder.add_css_class("error")
-            self._placeholder.add_prefix(Gtk.Image.new_from_icon_name("dialog-warning-symbolic"))
+            icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+            icon.add_css_class("warning")
+            self._placeholder.add_prefix(icon)
         else:
             self._placeholder.add_css_class("dim-label")
         self.add_row(self._placeholder)
@@ -170,9 +153,15 @@ class ProjectRow(SectionRow):
 
         self.spinner = Adw.Spinner(visible=False)
         self.add_suffix(self.spinner)
-        self.add_suffix(_flat_button("view-refresh-symbolic", "Actualizar", self.load))
-        self.add_suffix(_flat_button("user-trash-symbolic", "Quitar proyecto",
-                                     lambda: sidebar.remove_project(project)))
+        self.add_suffix(menu_button([
+            ("Actualizar", self.load, {}),
+            None,
+            ("Quitar proyecto…", lambda: confirm(
+                self.get_root(), f"¿Quitar {project}?",
+                "Deja de aparecer en la barra lateral. No se toca nada en Google Cloud.",
+                "Quitar", lambda: sidebar.remove_project(project), destructive=True),
+             {"destructive": True}),
+        ], tooltip="Acciones del proyecto"))
 
     def load(self):
         if self.loading:
@@ -329,7 +318,7 @@ class Sidebar(Gtk.Box):
             row = SectionRow("Favoritos", self._section_expanded.get("Favoritos", True))
             row.add_prefix(Gtk.Image.new_from_icon_name("starred-symbolic"))
             for inst in favorites:
-                row.add_instance_row(InstanceRow(inst, self, show_project=True))
+                row.add_instance_row(InstanceRow(inst, self, show_project=True, show_star=False))
             self._add_section(row)
 
         for name, keys in sorted(self.config.groups.items(), key=lambda g: g[0].lower()):
@@ -337,14 +326,16 @@ class Sidebar(Gtk.Box):
             row.add_prefix(Gtk.Image.new_from_icon_name("folder-symbolic"))
             known = [self.instances[k] for k in keys if k in self.instances]
             row.set_subtitle(f"{len(keys)} VMs")
-            row.add_suffix(_flat_button("media-playback-start-symbolic",
-                                        "Conectar a todas las VMs del grupo",
-                                        lambda n=name: self.connect_group(n)))
-            row.add_suffix(_flat_button("view-grid-symbolic",
-                                        "Abrir las VMs Linux del grupo en mosaico",
-                                        lambda n=name: self.mosaic_group(n)))
-            row.add_suffix(_flat_button("user-trash-symbolic", "Eliminar grupo",
-                                        lambda n=name: self.delete_group(n)))
+            row.add_suffix(menu_button([
+                ("Conectar a todas", lambda n=name: self.connect_group(n), {}),
+                ("Abrir en mosaico", lambda n=name: self.mosaic_group(n), {}),
+                None,
+                ("Eliminar grupo…", lambda n=name: confirm(
+                    self.get_root(), f"¿Eliminar el grupo «{n}»?",
+                    "Las VMs no se tocan; solo se quita la agrupación.", "Eliminar",
+                    lambda: self.delete_group(n), destructive=True),
+                 {"destructive": True}),
+            ], tooltip="Acciones del grupo"))
             for inst in known:
                 row.add_instance_row(InstanceRow(inst, self, group=name, show_project=True))
             if len(known) < len(keys):
@@ -353,6 +344,8 @@ class Sidebar(Gtk.Box):
             self._add_section(row)
 
         self.sections.set_visible(bool(self.section_rows))
+        if hasattr(self.host, "inventory_changed"):
+            self.host.inventory_changed()
         if not repopulate_projects:
             return
         # Las filas de proyecto también muestran la estrella de favorito.

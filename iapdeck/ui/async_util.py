@@ -41,7 +41,7 @@ def run_command_full(cmd: list[str], timeout: float = 120) -> tuple[str, str]:
     except FileNotFoundError as exc:
         raise CommandError(f"No se encontró «{cmd[0]}». ¿Está instalado?") from exc
     except subprocess.TimeoutExpired as exc:
-        raise CommandError("El comando tardó demasiado.") from exc
+        raise CommandError("El comando tardó demasiado") from exc
     if proc.returncode != 0:
         raise CommandError(gcloud_error_message(proc.stderr) or f"Código de salida {proc.returncode}")
     return proc.stdout, proc.stderr

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import GLib, Gtk
 
 from .. import secrets
 from ..commands import rdp_args, rdp_cmd, tunnel_cmd
@@ -13,12 +13,15 @@ from ..model import Instance
 from ..tunnel import IapTunnel
 from .async_util import run_in_thread
 from .dialogs import ask_rdp_credentials
+from .session_view import SessionView
 
 RDP_PORT = 3389
 # Códigos de salida de FreeRDP 3 (client/common, XF_EXIT_*).
 NORMAL_EXIT_CODES = {0, 1, 2, 3, 11, 12}  # desconexión, cierre de sesión, inactividad, usuario
 AUTH_FAILURE_CODES = {132, 134}  # AUTH_FAILURE, LOGON_FAILURE
 ACCOUNT_LOCKED_CODE = 135
+DISPLAY_LABELS = {"dynamic": "Ajustar a la ventana", "fullscreen": "Pantalla completa",
+                  "fixed": "Tamaño fijo"}
 
 
 class RdpPage(Gtk.Box):
@@ -35,34 +38,50 @@ class RdpPage(Gtk.Box):
         self._attempt = 0
         self.is_connected = False
 
-        self.status = Adw.StatusPage(icon_name="computer-symbolic", vexpand=True)
-        self.status.set_title(inst.name)
-        self.append(self.status)
-
-        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
-        self.reconnect_btn = Gtk.Button(label="Reconectar")
-        self.reconnect_btn.add_css_class("pill")
-        self.reconnect_btn.add_css_class("suggested-action")
+        self.view = SessionView("computer-symbolic", inst.name, [
+            ("host", "Equipo"), ("tunnel", "Túnel IAP"), ("user", "Usuario"),
+            ("display", "Pantalla")])
+        self.view.set_row("host", f"{inst.project} · {inst.zone}"
+                          + (f" · {inst.internal_ip}" if inst.internal_ip else ""))
+        self.append(self.view)
+        self.reconnect_btn = self.view.add_button("Reconectar", "suggested-action")
         self.reconnect_btn.connect("clicked", lambda _b: self.connect_session())
-        self.creds_btn = Gtk.Button(label="Cambiar credenciales")
-        self.creds_btn.add_css_class("pill")
+        self.creds_btn = self.view.add_button("Cambiar credenciales")
         self.creds_btn.connect("clicked", lambda _b: self.connect_session(force_prompt=True))
-        self.disconnect_btn = Gtk.Button(label="Desconectar")
-        self.disconnect_btn.add_css_class("pill")
-        self.disconnect_btn.add_css_class("destructive-action")
-        self.disconnect_btn.connect("clicked", lambda _b: self._disconnect("Desconectado."))
-        for b in (self.reconnect_btn, self.creds_btn, self.disconnect_btn):
-            buttons.append(b)
-        self.status.set_child(buttons)
+        self.disconnect_btn = self.view.add_button("Desconectar")
+        self.disconnect_btn.connect("clicked", lambda _b: self._disconnect("Desconectado"))
+        self._refresh_rows()
         self._set_state("Preparando…", busy=True)
 
     # --- estado -----------------------------------------------------------
+    def _refresh_rows(self, port: int | None = None):
+        user = self.config.rdp_user(self.inst.key)
+        who = user["username"] or None
+        if who and user["domain"]:
+            who = f"{user['domain']}\\{who}"
+        self.view.set_row("user", who)
+        self.view.set_row("tunnel", f"localhost:{port} → {self.inst.name}:{RDP_PORT}" if port else None)
+        opts = self.config.rdp_settings(self.inst.key)
+        display = DISPLAY_LABELS.get(opts["display"], opts["display"])
+        if opts["display"] == "fixed":
+            display += f" · {opts['width']}×{opts['height']}"
+        if opts["display"] == "fullscreen" and opts["multimon"]:
+            display += " · todos los monitores"
+        if opts["scale"] != 100:
+            display += f" · escala {opts['scale']} %"
+        self.view.set_row("display", display)
+
     def _set_state(self, text: str, *, busy=False, connected=False, error=False):
-        self.status.set_description(GLib.markup_escape_text(text))
-        self.status.set_icon_name("dialog-error-symbolic" if error else "computer-symbolic")
+        # La primera línea es el estado; el resto (p. ej. el error de gcloud), el detalle.
+        head, _, detail = text.partition("\n")
+        head = head.rstrip(":. ")
+        state = "error" if error else "connected" if connected else "busy" if busy else "idle"
+        self.view.set_state(state, head, detail.strip())
         self.reconnect_btn.set_visible(not busy and not connected)
         self.creds_btn.set_visible(not busy and not connected)
         self.disconnect_btn.set_visible(busy or connected)
+        if not (busy or connected):
+            self._refresh_rows()
         self.is_connected = connected  # solo una sesión realmente abierta
         if self.on_state_changed:
             self.on_state_changed(self, connected or busy)
@@ -102,7 +121,7 @@ class RdpPage(Gtk.Box):
         if self._stale(attempt):
             return
         if creds is None:
-            self._set_state("Conexión cancelada.")
+            self._set_state("Conexión cancelada")
             return
         username, password, domain, remember = creds
         self.config.set_rdp_user(self.inst.key, username, domain)
@@ -142,8 +161,8 @@ class RdpPage(Gtk.Box):
             self._set_state(f"No se pudo iniciar FreeRDP: {exc}", error=True)
             return
         self._watch_id = GLib.child_watch_add(GLib.PRIORITY_DEFAULT, self.rdp.pid, self._on_rdp_exit)
-        self._set_state("Sesión RDP abierta en su propia ventana.\n"
-                        f"Túnel IAP activo en localhost:{port}.", connected=True)
+        self._refresh_rows(port)
+        self._set_state("Conectado · la sesión está abierta en su propia ventana", connected=True)
 
     def _on_rdp_exit(self, _pid, status):
         self._watch_id = 0
@@ -159,13 +178,13 @@ class RdpPage(Gtk.Box):
             return
         if code in AUTH_FAILURE_CODES:
             secrets.clear(self.inst.key)
-            self._set_state("Usuario o contraseña incorrectos.", error=True)
+            self._set_state("Usuario o contraseña incorrectos", error=True)
         elif code == ACCOUNT_LOCKED_CODE:
-            self._set_state("La cuenta está bloqueada en la VM.", error=True)
+            self._set_state("La cuenta está bloqueada en la VM", error=True)
         elif code not in NORMAL_EXIT_CODES:
-            self._set_state(f"La sesión RDP terminó con un error (código {code}).", error=True)
+            self._set_state(f"La sesión terminó con un error (código {code})", error=True)
         else:
-            self._set_state("Sesión RDP cerrada.")
+            self._set_state("Sesión cerrada")
 
     # --- cierre -----------------------------------------------------------
     def _stop_processes(self):

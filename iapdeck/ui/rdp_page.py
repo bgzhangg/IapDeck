@@ -32,6 +32,8 @@ class RdpPage(Gtk.Box):
         self.rdp: subprocess.Popen | None = None
         self._watch_id = 0
         self._closed = False
+        self._attempt = 0
+        self.is_connected = False
 
         self.status = Adw.StatusPage(icon_name="computer-symbolic", vexpand=True)
         self.status.set_title(inst.name)
@@ -61,22 +63,44 @@ class RdpPage(Gtk.Box):
         self.reconnect_btn.set_visible(not busy and not connected)
         self.creds_btn.set_visible(not busy and not connected)
         self.disconnect_btn.set_visible(busy or connected)
+        self.is_connected = connected  # solo una sesión realmente abierta
         if self.on_state_changed:
             self.on_state_changed(self, connected or busy)
 
     # --- flujo de conexión --------------------------------------------------
+    # Cada intento tiene un número; las respuestas de intentos anteriores
+    # (tras Desconectar, Reconectar o cerrar la pestaña) se descartan.
+    def _new_attempt(self) -> int:
+        self._attempt += 1
+        return self._attempt
+
+    def _stale(self, attempt: int) -> bool:
+        return self._closed or attempt != self._attempt
+
     def connect_session(self, force_prompt: bool = False):
         self._stop_processes()
+        attempt = self._new_attempt()
         user = self.config.rdp_user(self.inst.key)
-        password = None if force_prompt else secrets.lookup(self.inst.key)
-        if user["username"] and password:
-            self._start(user["username"], password, user["domain"])
-            return
-        self._set_state("Esperando credenciales…", busy=True)
-        ask_rdp_credentials(self.get_root(), self.inst, user["username"], user["domain"],
-                            self._on_credentials)
+        self._set_state("Preparando…", busy=True)
 
-    def _on_credentials(self, creds):
+        def lookup():
+            return None if force_prompt or not user["username"] else secrets.lookup(self.inst.key)
+
+        def got_password(password, _err):
+            if self._stale(attempt):
+                return
+            if user["username"] and password:
+                self._start(attempt, user["username"], password, user["domain"])
+                return
+            self._set_state("Esperando credenciales…", busy=True)
+            ask_rdp_credentials(self.get_root(), self.inst, user["username"], user["domain"],
+                                lambda creds: self._on_credentials(attempt, creds))
+
+        run_in_thread(lookup, got_password)  # el llavero puede tardar en arrancar
+
+    def _on_credentials(self, attempt, creds):
+        if self._stale(attempt):
+            return
         if creds is None:
             self._set_state("Conexión cancelada.")
             return
@@ -90,16 +114,17 @@ class RdpPage(Gtk.Box):
                 self._toast(f"No se pudo guardar la contraseña en el llavero: {exc}")
         else:
             secrets.clear(self.inst.key)
-        self._start(username, password, domain)
+        self._start(attempt, username, password, domain)
 
-    def _start(self, username, password, domain):
+    def _start(self, attempt, username, password, domain):
         self._set_state("Abriendo túnel IAP…", busy=True)
         run_in_thread(self.tunnel.start,
-                      lambda port, err: self._on_tunnel(port, err, username, password, domain))
+                      lambda port, err: self._on_tunnel(attempt, port, err, username, password, domain))
 
-    def _on_tunnel(self, port, error, username, password, domain):
-        if self._closed:
-            self.tunnel.stop()
+    def _on_tunnel(self, attempt, port, error, username, password, domain):
+        if self._stale(attempt):
+            if not error and attempt == self._attempt:
+                self.tunnel.stop()
             return
         if error:
             self._set_state(f"No se pudo abrir el túnel IAP:\n{error}", error=True)
@@ -157,6 +182,7 @@ class RdpPage(Gtk.Box):
         self.tunnel.stop()
 
     def _disconnect(self, text):
+        self._new_attempt()
         self._stop_processes()
         self._set_state(text)
 

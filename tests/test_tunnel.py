@@ -48,3 +48,29 @@ def test_start_with_preferred_local_port():
     t = IapTunnel(lambda port: [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"])
     assert t.start(timeout=10, local_port=want) == want
     t.stop()
+
+
+def test_stop_from_another_thread_cancels_start():
+    import threading
+    t = IapTunnel(lambda port: [sys.executable, "-c", "import time; time.sleep(30)"])
+    errors = []
+    th = threading.Thread(target=lambda: errors.append(pytest.raises(TunnelError, t.start, timeout=20)))
+    th.start()
+    import time
+    time.sleep(0.5)
+    t.stop()
+    th.join(timeout=5)
+    assert not th.is_alive()
+    assert not t.alive
+
+
+def test_local_port_in_use_is_rejected():
+    import socket as s
+    srv = s.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
+    busy = srv.getsockname()[1]
+    t = IapTunnel(lambda port: [sys.executable, "-c", "import time; time.sleep(30)"])
+    with pytest.raises(TunnelError, match="en uso"):
+        t.start(timeout=5, local_port=busy)
+    srv.close()

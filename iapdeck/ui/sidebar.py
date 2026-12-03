@@ -185,6 +185,8 @@ class ProjectRow(SectionRow):
 
     def _on_loaded(self, stdout, error):
         self.loading = False
+        if self.sidebar.project_rows.get(self.project) is not self:
+            return  # el proyecto se quitó mientras cargaba
         self.spinner.set_visible(False)
         if error:
             self.instances = []

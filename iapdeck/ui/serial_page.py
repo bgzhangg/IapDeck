@@ -22,6 +22,7 @@ class SerialPage(Gtk.Box):
         self._timer = 0
         self._busy = False
         self._closed = False
+        self._generation = 0
 
         bar = Gtk.Box(spacing=6, margin_start=6, margin_end=6, margin_top=6, margin_bottom=6)
         self.status = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
@@ -41,6 +42,8 @@ class SerialPage(Gtk.Box):
         self.append(self.scroller)
 
     def connect_session(self):
+        self._generation += 1
+        self._busy = False
         self._next_start = 0
         self.view.get_buffer().set_text("")
         self._fetch()
@@ -61,14 +64,15 @@ class SerialPage(Gtk.Box):
         if self._busy or self._closed:
             return
         self._busy = True
+        generation, start = self._generation, self._next_start
         self.status.set_text("Leyendo puerto serie…")
-        run_in_thread(lambda: run_command_full(serial_output_cmd(self.inst, self._next_start)),
-                      self._on_output)
+        run_in_thread(lambda: run_command_full(serial_output_cmd(self.inst, start)),
+                      lambda result, error: self._on_output(generation, result, error))
 
-    def _on_output(self, result, error):
-        self._busy = False
-        if self._closed:
+    def _on_output(self, generation, result, error):
+        if self._closed or generation != self._generation:
             return
+        self._busy = False
         if error:
             self.status.set_text(f"Error: {error}")
             if self.on_state_changed:

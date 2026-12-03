@@ -96,7 +96,7 @@ class TerminalPage(Gtk.Box):
             return
         self.pid = pid
         self._notify(True)
-        GLib.idle_add(self.terminal.grab_focus)
+        GLib.idle_add(lambda: self.terminal.grab_focus() and False)
 
     def _on_child_exited(self, _term, status):
         self.pid = None
@@ -122,9 +122,13 @@ class TerminalPage(Gtk.Box):
         self._closed = True
         if self.pid:
             try:
-                os.kill(self.pid, signal.SIGHUP)
+                # VTE crea el hijo en su propia sesión: matar todo el grupo
+                # (gcloud, ssh y su ProxyCommand de túnel).
+                os.killpg(self.pid, signal.SIGHUP)
             except ProcessLookupError:
                 pass
+            except PermissionError:
+                os.kill(self.pid, signal.SIGHUP)
             self.pid = None
 
 

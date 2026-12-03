@@ -22,6 +22,13 @@ class Application(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.config = Config.load()
 
+    def do_shutdown(self):
+        # Cubre salidas que no pasan por cerrar la ventana (p. ej. app.quit()).
+        for win in self.get_windows():
+            if hasattr(win, "shutdown_sessions"):
+                win.shutdown_sessions()
+        Adw.Application.do_shutdown(self)
+
     def do_activate(self):
         win = self.props.active_window or Window(self, self.config)
         win.present()

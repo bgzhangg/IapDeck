@@ -440,9 +440,10 @@ class Window(Adw.ApplicationWindow):
         state = {"was_connected": False}
 
         def on_state(p, connected, prev=page.on_state_changed):
-            if state["was_connected"] and not connected and not getattr(p, "_closed", False):
+            really = getattr(p, "is_connected", connected)
+            if state["was_connected"] and not really and not getattr(p, "_closed", False):
                 self.notify("Sesión terminada", f"Se cerró la sesión con {title}")
-            state["was_connected"] = connected
+            state["was_connected"] = really
             tab.set_loading(False)
             tab.set_indicator_icon(None if connected else Gio.ThemedIcon.new("network-offline-symbolic"))
             tab.set_indicator_tooltip("" if connected else "Desconectado")
@@ -469,12 +470,29 @@ class Window(Adw.ApplicationWindow):
                 for i in range(self.tab_view.get_n_pages())]
 
     def _on_close_request(self, _win):
-        pages = self._pages()
-        self.config.set_last_sessions([p.inst for p in pages if isinstance(p, (SshPage, RdpPage))])
-        self.config.save()
-        for page in pages:
-            page.close()
+        self.shutdown_sessions()
         return False
+
+    def shutdown_sessions(self):
+        """Cierra todas las sesiones y guarda cuáles había. Idempotente."""
+        if getattr(self, "_shut_down", False):
+            return
+        self._shut_down = True
+        if self._refresh_timer:
+            GLib.source_remove(self._refresh_timer)
+            self._refresh_timer = 0
+        pages = self._pages()
+        sessions = [p.inst for p in pages if isinstance(p, (SshPage, RdpPage))]
+        for page in pages:  # primero cerrar: que nada sobreviva a la app
+            try:
+                page.close()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self.config.set_last_sessions(sessions)
+            self.config.save()
+        except OSError:
+            pass
 
     # --- restaurar sesiones ---------------------------------------------------
     def _offer_restore(self):

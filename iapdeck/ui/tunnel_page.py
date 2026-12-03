@@ -19,6 +19,9 @@ class TunnelPage(Gtk.Box):
         self.title = f"{inst.name}:{remote_port}"
         self.on_state_changed = None
         self._closed = False
+        self._attempt = 0
+        self._watch_id = 0
+        self.is_connected = False
         self.tunnel = IapTunnel(lambda port: tunnel_cmd(inst, remote_port, port))
 
         self.status = Adw.StatusPage(icon_name="network-transmit-receive-symbolic", vexpand=True,
@@ -48,16 +51,25 @@ class TunnelPage(Gtk.Box):
         self.copy_btn.set_visible(connected)
         self.start_btn.set_visible(not busy and not connected)
         self.stop_btn.set_visible(busy or connected)
+        self.is_connected = connected
         if self.on_state_changed:
             self.on_state_changed(self, connected or busy)
 
     def connect_session(self):
+        self._attempt += 1
+        attempt = self._attempt
+        self._clear_watch()
         self._set_state("Abriendo túnel IAP…", busy=True)
-        run_in_thread(lambda: self.tunnel.start(local_port=self.preferred_local), self._on_started)
+        run_in_thread(lambda: self.tunnel.start(local_port=self.preferred_local),
+                      lambda port, err: self._on_started(attempt, port, err))
 
-    def _on_started(self, port, error):
-        if self._closed:
-            self.tunnel.stop()
+    def _clear_watch(self):
+        if self._watch_id:
+            GLib.source_remove(self._watch_id)
+            self._watch_id = 0
+
+    def _on_started(self, attempt, port, error):
+        if self._closed or attempt != self._attempt:
             return
         if error:
             self._set_state(f"No se pudo abrir el túnel:\n{error}", error=True)
@@ -65,26 +77,26 @@ class TunnelPage(Gtk.Box):
         self._set_state(f"Escuchando en localhost:{port}\n"
                         f"Conecta tus herramientas a esa dirección; el tráfico va a "
                         f"{self.inst.name}:{self.remote_port} por IAP.", connected=True)
-        GLib.timeout_add_seconds(3, self._watch)
+        self._watch_id = GLib.timeout_add_seconds(3, self._watch)
 
     def _watch(self):
-        if self._closed or self.tunnel.port is None:
-            return False
         if not self.tunnel.alive:
+            self._watch_id = 0
             self._set_state("El túnel se cerró inesperadamente.", error=True)
             return False
         return True
 
     def _copy(self):
-        if self.tunnel.port:
+        if self.tunnel.port and self.tunnel.alive:
             Gdk.Display.get_default().get_clipboard().set(f"localhost:{self.tunnel.port}")
             root = self.get_root()
             if hasattr(root, "toast"):
                 root.toast(f"Copiado localhost:{self.tunnel.port}")
 
     def _stop(self, text):
+        self._attempt += 1
+        self._clear_watch()
         self.tunnel.stop()
-        self.tunnel.port = None
         self._set_state(text)
 
     def focus(self):
@@ -92,4 +104,5 @@ class TunnelPage(Gtk.Box):
 
     def close(self):
         self._closed = True
+        self._clear_watch()
         self.tunnel.stop()

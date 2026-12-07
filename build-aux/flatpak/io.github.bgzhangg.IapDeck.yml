@@ -40,6 +40,7 @@ modules:
   - name: vte
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dgtk3=false
       - -Dgtk4=true
       - -Dgir=true
@@ -52,6 +53,7 @@ modules:
       - /bin
       - /etc
       - /libexec
+      - /share/gir-1.0
     sources:
       - type: archive
         url: https://download.gnome.org/sources/vte/0.84/vte-0.84.3.tar.xz
@@ -111,7 +113,9 @@ modules:
       - cp -a . ${FLATPAK_DEST}/lib/google-cloud-sdk/
       # Sin actualizaciones desde dentro del sandbox: /app es de solo lectura.
       - printf '[component_manager]\ndisable_update_check = true\n' > ${FLATPAK_DEST}/lib/google-cloud-sdk/properties
-      - rm -rf ${FLATPAK_DEST}/lib/google-cloud-sdk/.install/.backup
+      # La app solo usa gcloud: fuera gsutil, bq y los paquetes de instalación.
+      - cd ${FLATPAK_DEST}/lib/google-cloud-sdk && rm -rf .install/.backup platform/gsutil platform/bq
+          bin/gsutil bin/bq bin/bootstrapping/gsutil.py bin/bootstrapping/bq.py rpm deb install.bat
       - ln -s ../lib/google-cloud-sdk/bin/gcloud ${FLATPAK_DEST}/bin/gcloud
     sources:
       - type: archive

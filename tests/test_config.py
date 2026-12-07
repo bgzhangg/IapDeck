@@ -105,3 +105,29 @@ def test_ssh_settings(tmp_path):
     assert cfg.ssh_settings("k") == {"user": "", "key_file": ""}
     cfg.set_ssh_settings("k", {"user": "deploy", "key_file": "", "x": 1})
     assert cfg.ssh_settings("k") == {"user": "deploy", "key_file": ""}
+
+
+def test_imports_legacy_config_when_default_is_missing(tmp_path, monkeypatch):
+    # En Flatpak XDG_CONFIG_HOME apunta a ~/.var/app/...; la versión distrobox usaba ~/.config.
+    home = tmp_path / "home"
+    legacy = home / ".config" / "iapdeck" / "config.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text('{"projects": ["legacy-proj"]}')
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "sandbox"))
+    cfg = Config.load()
+    assert cfg.projects == ["legacy-proj"]
+    assert cfg.path == tmp_path / "sandbox" / "iapdeck" / "config.json"
+
+
+def test_current_config_wins_over_legacy(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    legacy = home / ".config" / "iapdeck" / "config.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text('{"projects": ["legacy-proj"]}')
+    current = tmp_path / "sandbox" / "iapdeck" / "config.json"
+    current.parent.mkdir(parents=True)
+    current.write_text('{"projects": ["new-proj"]}')
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "sandbox"))
+    assert Config.load().projects == ["new-proj"]

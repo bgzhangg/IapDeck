@@ -49,6 +49,22 @@ En Fedora Workstation (no atómico) puedes instalar los paquetes directamente y 
 `./bin/iapdeck`:
 `sudo dnf install python3-gobject gtk4 libadwaita vte291-gtk4 libsecret freerdp google-cloud-cli`.
 
+### Flatpak (en preparación para Flathub / Bazaar)
+
+El manifiesto `build-aux/flatpak/io.github.bgzhangg.IapDeck.yml` incluye todo lo necesario
+(VTE, FreeRDP 3 y Google Cloud CLI), así que no hace falta instalar nada más:
+
+```bash
+flatpak install --user flathub org.gnome.Sdk//51 org.gnome.Platform//51
+flatpak-builder --user --install --force-clean flatpak-build build-aux/flatpak/io.github.bgzhangg.IapDeck.yml
+flatpak run io.github.bgzhangg.IapDeck
+```
+
+La versión Flatpak comparte con el sistema la sesión de gcloud (`~/.config/gcloud`) y las claves
+SSH (`~/.ssh`), así que si ya iniciaste sesión con gcloud no tienes que repetirlo. Su propia
+configuración se guarda en `~/.var/app/io.github.bgzhangg.IapDeck/config/iapdeck/`; la primera vez
+importa la de la versión distrobox (`~/.config/iapdeck/`) si existe.
+
 ## Uso
 
 | Acción | Cómo |

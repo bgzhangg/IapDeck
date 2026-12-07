@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=IAP Deck
+Comment=Connect to Google Cloud VMs over Identity-Aware Proxy
+Comment[es]=Conexiones RDP y SSH a VMs de Google Cloud mediante IAP
+Exec=iapdeck
+Icon=io.github.bgzhangg.IapDeck
+Terminal=false
+Categories=Network;RemoteAccess;GTK;
+Keywords=GCP;Google Cloud;IAP;SSH;RDP;VM;Compute Engine;
+StartupNotify=true

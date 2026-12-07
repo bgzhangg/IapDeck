@@ -33,7 +33,7 @@ INNER
 # Lanzador en el menú del anfitrión.
 mkdir -p "$HOME/.local/share/applications"
 sed "s|@REPO_DIR@|$REPO_DIR|g; s|@BOX@|$BOX|g" \
-    "$REPO_DIR/data/io.github.bgzhangg.IapDeck.desktop.in" \
+    "$REPO_DIR/data/iapdeck-distrobox.desktop.in" \
     > "$HOME/.local/share/applications/io.github.bgzhangg.IapDeck.desktop"
 
 echo "Listo. Ejecuta: distrobox enter $BOX -- gcloud auth login   (solo la primera vez)"

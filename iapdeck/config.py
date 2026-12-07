@@ -32,6 +32,19 @@ def default_path() -> Path:
     return Path(base) / "iapdeck" / "config.json"
 
 
+def legacy_path() -> Path:
+    """Ruta fuera del sandbox (versión distrobox); en Flatpak XDG_CONFIG_HOME es otra."""
+    return Path(os.path.expanduser("~/.config")) / "iapdeck" / "config.json"
+
+
+def _read(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else {}
+
+
 class Config:
     def __init__(self, path: Path, data: dict):
         self.path = path
@@ -44,14 +57,15 @@ class Config:
 
     @classmethod
     def load(cls, path: Path | str | None = None) -> "Config":
-        path = Path(path) if path else default_path()
-        try:
-            data = json.loads(path.read_text())
-            if not isinstance(data, dict):
-                data = {}
-        except (OSError, ValueError):
-            data = {}
-        return cls(path, data)
+        if path:
+            path = Path(path)
+            return cls(path, _read(path) or {})
+        path = default_path()
+        data = _read(path)
+        if data is None and not path.exists() and legacy_path() != path:
+            # Primera ejecución en Flatpak: importar la configuración existente.
+            data = _read(legacy_path())
+        return cls(path, data or {})
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

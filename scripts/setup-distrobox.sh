@@ -30,8 +30,12 @@ sudo dnf install -y \
     adwaita-icon-theme
 INNER
 
-# Lanzador en el menú del anfitrión.
+# Lanzador e icono en el menú del anfitrión.
 mkdir -p "$HOME/.local/share/applications"
+for d in scalable symbolic; do
+    mkdir -p "$HOME/.local/share/icons/hicolor/$d/apps"
+    cp "$REPO_DIR"/data/icons/hicolor/$d/apps/*.svg "$HOME/.local/share/icons/hicolor/$d/apps/"
+done
 sed "s|@REPO_DIR@|$REPO_DIR|g; s|@BOX@|$BOX|g" \
     "$REPO_DIR/data/iapdeck-distrobox.desktop.in" \
     > "$HOME/.local/share/applications/io.github.bgzhangg.IapDeck.desktop"

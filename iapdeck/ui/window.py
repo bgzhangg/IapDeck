@@ -589,9 +589,9 @@ class Window(Adw.ApplicationWindow):
 
     def show_about(self):
         Adw.AboutDialog(
-            application_name="IAP Deck", application_icon="network-wired-symbolic",
+            application_name="IAP Deck", application_icon="io.github.bgzhangg.IapDeck",
             version="0.2.0", license_type=Gtk.License.APACHE_2_0,
             comments="Conexiones SSH y RDP a VMs de Google Cloud mediante IAP.",
-            website="https://github.com/bgzhangg/iap-desktop-fedora",
+            website="https://github.com/bgzhangg/iap-deck",
         ).present(self)
 

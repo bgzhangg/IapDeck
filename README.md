@@ -36,8 +36,8 @@ Bazzite es inmutable, así que la app corre en una distrobox Fedora 45 con todas
 dependencias (GTK 4, libadwaita, VTE, libsecret, FreeRDP, Google Cloud CLI):
 
 ```bash
-git clone https://github.com/bgzhangg/iap-desktop-fedora.git
-cd iap-desktop-fedora
+git clone https://github.com/bgzhangg/iap-deck.git
+cd iap-deck
 ./scripts/setup-distrobox.sh          # crea la distrobox "iapdeck" y añade "IAP Deck" al menú
 distrobox enter iapdeck -- gcloud auth login   # solo la primera vez
 ```

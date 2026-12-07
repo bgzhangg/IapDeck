@@ -72,6 +72,8 @@ class TerminalPage(Gtk.Box):
         self.pid: int | None = None
         self._closed = False
         self.on_state_changed = None  # callback(page, connected: bool)
+        self.exit_code: int | None = None
+        self.notify_on_exit = True
 
         self.banner = Adw.Banner(button_label="Reconectar", revealed=False)
         self.banner.connect("button-clicked", lambda _b: self.connect_session())
@@ -83,6 +85,7 @@ class TerminalPage(Gtk.Box):
 
     def connect_session(self):
         self.banner.set_revealed(False)
+        self.exit_code = None
         self.terminal.reset(True, True)
         self.terminal.spawn_async(
             Vte.PtyFlags.DEFAULT, os.path.expanduser("~"), self.argv, None,
@@ -104,6 +107,7 @@ class TerminalPage(Gtk.Box):
             code = os.waitstatus_to_exitcode(status)
         except ValueError:
             code = status
+        self.exit_code = code
         self.banner.set_title("Sesión terminada" + (f" (código {code})" if code else ""))
         self.banner.set_revealed(True)
         self._notify(False)

@@ -8,6 +8,7 @@ from gi.repository import Adw, Gtk
 
 from ..commands import list_instances_cmd
 from ..config import Config
+from ..errors import is_auth_error
 from ..model import Instance, parse_instances
 from .async_util import run_command_async
 from .dialogs import confirm
@@ -118,12 +119,19 @@ class SectionRow(Adw.ExpanderRow):
             self.remove(self._placeholder)
             self._placeholder = None
 
-    def set_placeholder(self, text: str, error: bool = False):
+    def set_placeholder(self, text: str, error: bool = False, action=None):
+        """`action` = (etiqueta, callback): añade un botón a la fila."""
         self._placeholder = Adw.ActionRow(title=text, title_lines=4)
         if error:
             icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
             icon.add_css_class("warning")
             self._placeholder.add_prefix(icon)
+        if action:
+            label, callback = action
+            btn = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            btn.add_css_class("suggested-action")
+            btn.connect("clicked", lambda _b: callback())
+            self._placeholder.add_suffix(btn)
         else:
             self._placeholder.add_css_class("dim-label")
         self.add_row(self._placeholder)
@@ -180,8 +188,14 @@ class ProjectRow(SectionRow):
         if error:
             self.instances = []
             self.clear()
-            self.set_subtitle("Error")
-            self.set_placeholder(str(error), error=True)
+            if is_auth_error(str(error)):
+                self.set_subtitle("Sesión de gcloud caducada")
+                self.set_placeholder("Hay que volver a iniciar sesión en gcloud", error=True,
+                                     action=("Iniciar sesión", self.sidebar.host.reauthenticate))
+                self.sidebar.host.auth_expired(str(error))
+            else:
+                self.set_subtitle("Error")
+                self.set_placeholder(str(error), error=True)
             self.sidebar.instances_changed(self.project, [])
             return
         try:

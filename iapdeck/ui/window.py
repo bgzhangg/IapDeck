@@ -89,7 +89,9 @@ class Window(Adw.ApplicationWindow):
 
         self.banner = Adw.Banner(button_label="Iniciar sesión", revealed=False,
                                  title="No hay una cuenta activa en gcloud")
-        self.banner.connect("button-clicked", lambda _b: self.open_gcloud_login())
+        self.banner.connect("button-clicked", lambda _b: self.reauthenticate())
+        self.active_account: str | None = None
+        self._login_page = None
 
         content_view = Adw.ToolbarView(content=self.stack)
         content_view.add_top_bar(content_header)
@@ -183,9 +185,11 @@ class Window(Adw.ApplicationWindow):
                 return
             account = (out or "").strip().splitlines()
             if account:
+                self.active_account = account[0]
                 self.account_title.set_title(account[0])
                 self.banner.set_revealed(False)
             else:
+                self.active_account = None
                 self.account_title.set_title("Sin cuenta activa")
                 self.banner.set_title("No hay una cuenta activa en gcloud")
                 self.banner.set_revealed(True)
@@ -245,16 +249,41 @@ class Window(Adw.ApplicationWindow):
 
         run_command_async(set_account_cmd(account), done)
 
-    def open_gcloud_login(self):
-        page = TerminalPage(["gcloud", "auth", "login"], "Inicio de sesión de gcloud")
+    def open_gcloud_login(self, account: str | None = None):
+        # Una sola pestaña de inicio de sesión a la vez.
+        if self._login_page and self._login_page.get_parent():
+            tab = self.tab_view.get_page(self._login_page)
+            if tab:
+                self.tab_view.set_selected_page(tab)
+                return
+        argv = ["gcloud", "auth", "login"] + ([account] if account else [])
+        page = TerminalPage(argv, "Inicio de sesión de gcloud")
+        page.notify_on_exit = False
+        self._login_page = page
 
-        def on_state(_p, connected):
-            if not connected:
-                self.check_account()
-                self.sidebar.refresh()
+        def on_state(p, connected):
+            if connected:
+                return
+            self.check_account()
+            self.sidebar.refresh()
+            if p.exit_code == 0:
+                # Inicio de sesión correcto: no hace falta dejar la pestaña abierta.
+                tab = self.tab_view.get_page(p)
+                if tab:
+                    self.tab_view.close_page(tab)
+                self.toast("Sesión de gcloud renovada")
 
         page.on_state_changed = on_state
         self._add_tab(page, "Inicio de sesión", "dialog-password-symbolic")
+
+    def reauthenticate(self):
+        """Renueva las credenciales de la cuenta activa (tokens caducados)."""
+        self.open_gcloud_login(self.active_account)
+
+    def auth_expired(self, _detail: str = ""):
+        who = f" de {self.active_account}" if self.active_account else ""
+        self.banner.set_title(f"La sesión de gcloud{who} ha caducado")
+        self.banner.set_revealed(True)
 
     # --- proyectos y VMs ----------------------------------------------------------
     def add_project(self):
@@ -439,7 +468,8 @@ class Window(Adw.ApplicationWindow):
 
         def on_state(p, connected, prev=page.on_state_changed):
             really = getattr(p, "is_connected", connected)
-            if state["was_connected"] and not really and not getattr(p, "_closed", False):
+            if state["was_connected"] and not really and not getattr(p, "_closed", False) \
+                    and getattr(p, "notify_on_exit", True):
                 self.notify("Sesión terminada", f"Se cerró la sesión con {title}")
             state["was_connected"] = really
             tab.set_loading(False)

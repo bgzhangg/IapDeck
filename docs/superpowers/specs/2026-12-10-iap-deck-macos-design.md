@@ -22,7 +22,7 @@ Los mismos que la v1 de Linux (`2026-12-03-iap-deck-design.md`):
   zona, IP interna, Windows/Linux, y búsqueda (nombre, IP o zona).
 - Doble clic / botón Conectar:
   - VM Linux → pestaña con terminal SSH integrada.
-  - VM Windows → túnel IAP en un puerto local libre + sesión RDP en **Windows App** de
+  - VM Windows → túnel IAP en un puerto local fijo por VM + sesión RDP en **Windows App** de
     Microsoft (ver «RDP»).
 - Muchas sesiones en paralelo, cada una en su pestaña; cerrar la pestaña cierra su túnel
   y su proceso.

@@ -27,6 +27,8 @@ Los mismos que la v1 de Linux (`2026-12-03-iap-deck-design.md`):
 - Muchas sesiones en paralelo, cada una en su pestaña; cerrar la pestaña cierra su túnel
   y su proceso.
 - Reconectar una sesión caída.
+- Contraseña RDP opcional guardada en el **Llavero de macOS**, que IAP Deck copia al
+  portapapeles al abrir la sesión (ver «RDP»).
 - Encender / apagar / reiniciar una VM desde el menú contextual.
 - Errores de `gcloud` legibles (proyecto sin permisos, API desactivada, sesión de gcloud
   caducada) en la fila del proyecto o en la pestaña, nunca un fallo de la app.
@@ -46,7 +48,8 @@ compartir código con la versión de Linux.
 
 ## Anti-objetivos
 
-- Pasar contraseñas por la línea de comandos o escribirlas en disco (ni en el `.rdp`).
+- Pasar contraseñas por la línea de comandos o escribirlas en disco fuera del Llavero
+  (ni en el `.rdp` ni en `config.json`).
 - Reimplementar autenticación OAuth: se usa la sesión de `gcloud` del usuario.
 - Que se sienta como una app de Linux trasplantada: atajos, menús, Preferencias y
   ventanas siguen las convenciones de macOS.
@@ -92,8 +95,10 @@ Para RDP se consideraron:
 - **FreeRDP (`sdl-freerdp` de Homebrew)**: igual que Linux, credenciales desde el
   Llavero sin preguntar; ventana poco «de Mac» (Retina, varios monitores, teclado).
 - **Windows App de Microsoft (elegido por el usuario)**: ventana nativa, Retina,
-  pantalla completa, varios monitores, buen portapapeles. La contraseña la pide y la
-  guarda Windows App, no IAP Deck.
+  pantalla completa, varios monitores, buen portapapeles. Windows App no acepta la
+  contraseña desde el `.rdp` en Mac, así que IAP Deck la guarda en el Llavero y la deja en
+  el portapapeles para pegarla (elegido por el usuario frente a teclearla cada vez o
+  adelantar FreeRDP).
 
 ## Diseño
 
@@ -116,13 +121,14 @@ Se añaden a `.gitignore` las entradas de Xcode (`xcuserdata/`, `DerivedData/`, 
 ### Núcleo: `IAPDeckCore` (paquete Swift, probado con `swift test`)
 
 Equivale a `model.py`, `commands.py`, `config.py`, `tunnel.py` y `errors.py` de Linux.
-Solo Foundation; se puede probar sin pantalla.
+Solo Foundation y Security (sin SwiftUI/AppKit); se puede probar sin pantalla.
 
 | Tipo | Responsabilidad (espejo de Linux) |
 |---|---|
 | `Instance` | `project, zone, name, status, os (.windows/.linux), internalIP`; `isRunning`, `stateKind` (running/transition/stopped), `key = "project/zone/name"`. `parseInstances(project:json:)` con la misma detección de SO (licencias con "windows" o `guestOsFeatures` `WINDOWS`), zona = último segmento de la URL, orden por nombre |
 | `Commands` | Mismas líneas de `gcloud` que `commands.py`: `listInstances`, `ssh` (`--tunnel-through-iap`), `tunnel` (`start-iap-tunnel NAME PORT --local-host-port=localhost:LOCAL`), `instanceAction` (start/stop/reset, `--async`) |
 | `RdpFile` | Genera el contenido del archivo `.rdp` (ver «RDP») |
+| `Keychain` | `store(key:password:)`, `lookup(key:)`, `delete(key:)` sobre `kSecClassGenericPassword`, servicio `io.github.bgzhangg.IapDeck.rdp`, cuenta = clave de la VM. Solo Security.framework |
 | `GcloudErrors` | `message(fromStderr:)` e `isAuthError(_:)`, mismas reglas que `errors.py` |
 | `Config` | JSON con **el mismo formato que Linux** (claves `projects`, `rdp`, …; las claves desconocidas se conservan al guardar, para que un archivo copiado de Linux no pierda nada). Ruta: `~/Library/Application Support/IAP Deck/config.json`. Escritura atómica |
 | `IapTunnel` | Puerto preferido opcional (falla con mensaje claro si está ocupado) o puerto libre, lanza `gcloud compute start-iap-tunnel`, espera a que `127.0.0.1:port` acepte TCP (30 s), error con el stderr de gcloud si el proceso muere, `stop()` cancela también un arranque en curso y nunca deja procesos huérfanos. Interfaz `async` |
@@ -185,9 +191,19 @@ Contenido del `.rdp` (sin contraseña):
 guardado, título con el nombre de la VM, resolución dinámica, portapapeles activado.
 
 Usuario y dominio por VM se guardan en `Config` (`rdp`, mismo formato que Linux). La
-primera vez que se conecta a una VM Windows, un diálogo pide usuario y dominio
-(opcionales; si se dejan vacíos, Windows App preguntará). La contraseña la pide y la
-recuerda Windows App.
+primera vez que se conecta a una VM Windows, un diálogo pide usuario, dominio y
+contraseña, con la casilla «Guardar contraseña en el Llavero» (marcada por defecto).
+Todo es opcional: si se deja vacío, Windows App preguntará. El menú contextual de la VM
+Windows tiene «Cambiar credenciales…» para editarlas u olvidar la contraseña.
+
+**Contraseña y portapapeles**: si la VM tiene contraseña en el Llavero, al abrir el `.rdp`
+IAP Deck la copia al portapapeles, marcada como oculta
+(`org.nspasteboard.ConcealedType`, para que los gestores de portapapeles no la guarden), y
+la pestaña dice «Contraseña copiada: pégala con ⌘V en Windows App». A los 30 segundos la
+borra, solo si el portapapeles sigue conteniendo lo que puso IAP Deck (comprobando
+`changeCount`). La pestaña tiene también el botón **Copiar contraseña**, que repite el
+proceso. Si en el primer punto de control resulta que Windows App ya recuerda la
+contraseña por VM, el usuario puede simplemente no guardarla y todo funciona igual.
 
 Si Windows App no está instalada: aviso en la pestaña con botón para abrirla en la
 App Store.
@@ -222,7 +238,7 @@ de la ventana, sin túneles corriendo sin interfaz.
 - Núcleo como paquete Swift aparte para poder probarlo sin pantalla.
 - Mismo formato de `config.json` que Linux, en la ruta estándar de Mac.
 - Barra de pestañas propia en lugar de pestañas de ventana de macOS.
-- En v1 IAP Deck no guarda contraseñas: no usa el Llavero.
+- La contraseña RDP vive solo en el Llavero; nunca en `config.json`, el `.rdp` ni argv.
 - Puerto local fijo por VM para RDP (clave `rdp_ports` en la config).
 - Una sola ventana; cerrarla sale de la app.
 - Los procesos hijos heredan el entorno del shell de login del usuario.
@@ -258,5 +274,7 @@ Los mismos puntos que Linux, adaptados:
 - VM apagada → Conectar ofrece encenderla.
 - El túnel no llega a abrir el puerto → la pestaña muestra el error de gcloud.
 - Cerrar pestaña / salir de la app → no quedan procesos `gcloud` ni `ssh` huérfanos.
+- Contraseña con espacios, `\` o caracteres no ASCII → se guarda y se copia literal.
+- El usuario copia otra cosa antes de los 30 s → IAP Deck no borra su portapapeles.
 - `config.json` copiado de Linux (con favoritos, grupos, etc.) → se carga y, al guardar,
   conserva las claves que la v1 de Mac no usa.

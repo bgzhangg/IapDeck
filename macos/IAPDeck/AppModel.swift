@@ -41,6 +41,8 @@ public final class AppModel {
     public var searchFocusRequest = 0
 
     @ObservationIgnored public let keychain: Keychain
+    @ObservationIgnored lazy var clipboard = PasswordClipboard()
+    @ObservationIgnored lazy var rdpOpener: RdpOpener = WindowsAppOpener()
     @ObservationIgnored let runner: ProcessRunnerFunction
     @ObservationIgnored var sessionFactory: ((Instance, SessionKind) -> Session)?
     @ObservationIgnored var pollInterval: TimeInterval = 3
@@ -229,7 +231,13 @@ public final class AppModel {
             session.ssh = ssh
             ssh.start()
         case .rdp:
-            break
+            let rdp = RdpSession(
+                instance: inst, config: config, environment: gcloud.environment,
+                tunnelCommand: { gcloud.argv(Commands.tunnel(inst, remotePort: 3389, localPort: $0)) },
+                keychain: keychain, clipboard: clipboard, opener: rdpOpener,
+                rdpDirectory: RdpSession.defaultDirectory())
+            session.rdp = rdp
+            Task { await rdp.connect() }
         }
         return session
     }

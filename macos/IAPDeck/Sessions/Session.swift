@@ -14,6 +14,7 @@ public final class Session: Identifiable {
     public let instance: Instance
     public let kind: SessionKind
     public var ssh: SshSession?
+    public var rdp: RdpSession?
 
     public init(instance: Instance, kind: SessionKind) {
         self.instance = instance
@@ -25,5 +26,6 @@ public final class Session: Identifiable {
     /// Cierra el proceso o túnel de la sesión.
     public func close() {
         ssh?.close()
+        rdp?.close()
     }
 }

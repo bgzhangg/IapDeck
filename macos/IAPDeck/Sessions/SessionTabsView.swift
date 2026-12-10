@@ -83,7 +83,12 @@ private struct SessionTab: View {
 
     private var statusColor: Color {
         if let ssh = session.ssh { return ssh.ended ? .gray : .green }
-        return .gray
+        switch session.rdp?.state {
+        case .open?: return .green
+        case .connecting?: return .orange
+        case .failed?, .portInUse?, .windowsAppMissing?: return .red
+        default: return .gray
+        }
     }
 
     private var tabFill: AnyShapeStyle {
@@ -101,6 +106,10 @@ struct SessionContentView: View {
     var body: some View {
         if let ssh = session.ssh {
             SshSessionView(session: ssh)
+        } else if let rdp = session.rdp {
+            RdpSessionView(session: rdp) {
+                model.pendingCredentials = CredentialsRequest(instance: session.instance, connectAfter: false)
+            }
         } else {
             ContentUnavailableView(session.title, systemImage: session.kind == .ssh ? "apple.terminal" : "pc")
         }

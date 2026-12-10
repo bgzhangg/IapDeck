@@ -3,7 +3,15 @@ import IAPDeckCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel(config: Config.load(from: Config.defaultURL()), gcloud: nil)
+    let model = AppModel(config: Config.load(from: AppDelegate.configURL()), gcloud: nil)
+
+    /// `IAPDECK_CONFIG` permite usar otra configuración (desarrollo y pruebas).
+    static func configURL() -> URL {
+        if let path = ProcessInfo.processInfo.environment["IAPDECK_CONFIG"], !path.isEmpty {
+            return URL(fileURLWithPath: path)
+        }
+        return Config.defaultURL()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { await model.locateGcloud() }

@@ -9,6 +9,7 @@ public final class PasswordClipboard {
     private let pasteboard: NSPasteboard
     private let clearAfter: TimeInterval
     private var pendingClear: DispatchWorkItem?
+    private var written: Int?
 
     public init(pasteboard: NSPasteboard = .general, clearAfter: TimeInterval = 30) {
         self.pasteboard = pasteboard
@@ -16,11 +17,13 @@ public final class PasswordClipboard {
     }
 
     public func copy(_ password: String) {
-        pasteboard.clearContents()
+        // Solo en este Mac: que no viaje por el portapapeles universal a otros dispositivos.
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(password, forType: .string)
         // Los gestores de portapapeles no guardan lo marcado con este tipo.
         pasteboard.setString("", forType: Self.concealedType)
         let written = pasteboard.changeCount
+        self.written = written
         pendingClear?.cancel()
         let pasteboard = self.pasteboard
         let item = DispatchWorkItem {
@@ -30,5 +33,15 @@ public final class PasswordClipboard {
         }
         pendingClear = item
         DispatchQueue.main.asyncAfter(deadline: .now() + clearAfter, execute: item)
+    }
+
+    /// Borra ya la contraseña (p. ej. al salir), si el portapapeles sigue teniendo lo que puso IAP Deck.
+    public func clearNow() {
+        pendingClear?.cancel()
+        pendingClear = nil
+        if let written, pasteboard.changeCount == written {
+            pasteboard.clearContents()
+        }
+        written = nil
     }
 }

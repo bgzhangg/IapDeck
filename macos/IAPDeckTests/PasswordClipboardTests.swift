@@ -33,4 +33,24 @@ private func board() -> NSPasteboard { NSPasteboard(name: .init("IAPDeckTests-\(
         try await Task.sleep(nanoseconds: 700_000_000)
         #expect(pb.string(forType: .string) == "otra cosa")
     }
+
+    @Test func testClearNowClearsOwnPassword() {
+        let pb = board()
+        defer { pb.releaseGlobally() }
+        let clip = PasswordClipboard(pasteboard: pb, clearAfter: 30)
+        clip.copy("secreto")
+        clip.clearNow()
+        #expect(pb.string(forType: .string) == nil)
+    }
+
+    @Test func testClearNowKeepsOtherContent() {
+        let pb = board()
+        defer { pb.releaseGlobally() }
+        let clip = PasswordClipboard(pasteboard: pb, clearAfter: 30)
+        clip.copy("secreto")
+        pb.clearContents()
+        pb.setString("otra cosa", forType: .string)
+        clip.clearNow()
+        #expect(pb.string(forType: .string) == "otra cosa")
+    }
 }

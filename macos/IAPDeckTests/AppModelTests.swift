@@ -207,6 +207,24 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         #expect(model.alertMessage?.contains("boom") == true)
     }
 
+    @Test func testRelocateFailureKeepsCurrentGcloud() async {
+        let (model, _) = makeModel(FakeRunner())
+        model.locator = { _ in nil }
+        await model.locateGcloud()
+        #expect(model.gcloud?.gcloudPath == "/fake/gcloud")
+        #expect(model.alertMessage != nil)
+        #expect(!model.isLocatingGcloud)
+    }
+
+    @Test func testLocateAtStartupWithoutGcloudStaysNil() async {
+        let (model, _) = makeModel(FakeRunner())
+        model.gcloud = nil
+        model.locator = { _ in nil }
+        await model.locateGcloud()
+        #expect(model.gcloud == nil)
+        #expect(model.alertMessage == nil)
+    }
+
     @Test func testStartAndConnect() async {
         let runner = FakeRunner(statuses: ["RUNNING"])
         runner.listResult = ProcessResult(status: 0, stdout: instancesJSON([("x", "RUNNING", false)]), stderr: "")

@@ -74,6 +74,40 @@ import Testing
         #expect(env?["HOME"] != nil)
     }
 
+    private func fakeShell(_ body: String) throws -> (URL, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shell-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("fakeshell")
+        try ("#!/bin/sh\n" + body).write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return (dir, script)
+    }
+
+    /// Lo de ~/.zshrc (PATH de gcloud, proxy…) solo se lee en un shell interactivo.
+    @Test func testLoginEnvUsesInteractiveShell() throws {
+        let (dir, script) = try fakeShell(#"""
+        if [ "$1" = "-i" ]; then printf '__IAPDECK_ENV__\000FROM=interactive\000'
+        else printf '__IAPDECK_ENV__\000FROM=login\000'; fi
+        """#)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(GcloudLocator.captureLoginEnvironment(shell: script.path, timeout: 5)?["FROM"] == "interactive")
+    }
+
+    @Test func testLoginEnvFallsBackToNonInteractive() throws {
+        let (dir, script) = try fakeShell(#"""
+        if [ "$1" = "-i" ]; then exit 1; fi
+        printf '__IAPDECK_ENV__\000FROM=login\000'
+        """#)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(GcloudLocator.captureLoginEnvironment(shell: script.path, timeout: 5)?["FROM"] == "login")
+    }
+
+    @Test func testFindInPath() {
+        #expect(GcloudLocator.findInPath("/a::/b:/c", isExecutable: { $0 == "/b/gcloud" || $0 == "/c/gcloud" }) == "/b/gcloud")
+        #expect(GcloudLocator.findInPath("/a", isExecutable: { _ in false }) == nil)
+        #expect(GcloudLocator.findInPath("", isExecutable: { _ in true }) == nil)
+    }
+
     @Test func testLoginEnvTimeoutReturnsNil() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shell-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

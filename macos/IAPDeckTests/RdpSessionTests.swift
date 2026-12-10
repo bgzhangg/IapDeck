@@ -154,6 +154,19 @@ private func waitUntil(_ seconds: Double, _ cond: () -> Bool) async -> Bool {
         })
     }
 
+    @Test func testReconnectWhileOpenKeepsFixedPort() async throws {
+        let f = Fixture()
+        defer { f.cleanup() }
+        let s = f.session()
+        await s.connect()
+        defer { s.close() }
+        let port = try #require(s.port)
+        await s.reconnect()
+        #expect(s.state == .open)
+        #expect(s.port == port)
+        #expect(f.opener.opened.count == 2)
+    }
+
     @Test func testDisconnectAndCloseCleanUp() async throws {
         let f = Fixture()
         defer { f.cleanup() }

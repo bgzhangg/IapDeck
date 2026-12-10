@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.closeAll()
+        model.clipboard.clearNow()
     }
 
     /// Cerrar la ventana equivale a salir: pide confirmación si hay sesiones.

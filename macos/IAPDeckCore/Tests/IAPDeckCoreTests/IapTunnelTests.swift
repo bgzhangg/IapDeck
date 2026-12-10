@@ -27,7 +27,34 @@ private final class Counter: @unchecked Sendable {
     var count: Int { lock.lock(); defer { lock.unlock() }; return _count }
 }
 
+private final class TunnelBox: @unchecked Sendable {
+    var tunnel: IapTunnel?
+}
+
 @Suite(.serialized) struct IapTunnelTests {
+    @Test func testStopDuringStartSetupIsNotLost() async {
+        let box = TunnelBox()
+        // stop() llega mientras start() prepara el proceso (aquí, dentro de commandFactory).
+        let tunnel = IapTunnel(environment: [:]) { _ in
+            box.tunnel?.stop()
+            return ["/bin/sleep", "60"]
+        }
+        box.tunnel = tunnel
+        await #expect(throws: TunnelError.cancelled) { try await tunnel.start(timeout: 5) }
+        #expect(!tunnel.isAlive)
+        if let pid = tunnel.lastProcessIdentifier {
+            #expect(await waitUntil(2) { !processExists(pid) })
+        }
+    }
+
+    @Test func testStopAndWaitReleasesPort() async throws {
+        let tunnel = IapTunnel(environment: [:], commandFactory: server)
+        let port = try await tunnel.start(timeout: 15)
+        await tunnel.stopAndWait()
+        #expect(!isPortOpen(port))
+        #expect(!tunnel.isAlive)
+    }
+
     @Test func testFreePortIsBindable() {
         let port = freePort()
         #expect(port > 1024)

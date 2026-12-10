@@ -84,9 +84,14 @@ public final class RdpSession {
     /// Abre el túnel (en el puerto fijo de la VM, o `oneOffPort` solo esta vez) y Windows App.
     public func connect(oneOffPort: Int? = nil) async {
         guard !closed else { return }
-        tunnel?.stop()
         state = .connecting
         notice = nil
+        if let old = tunnel {
+            // Esperar a que el túnel anterior suelte el puerto fijo antes de reabrirlo.
+            tunnel = nil
+            await old.stopAndWait()
+            guard !closed else { return }
+        }
         let fixedPort = config.rdpPort(for: instance.key, isFree: { !isPortOpen($0) })
         try? config.save()
         let t = IapTunnel(environment: environment, commandFactory: tunnelCommand)

@@ -43,6 +43,11 @@ public enum GcloudLocator {
         return env
     }
 
+    /// Primer `gcloud` ejecutable en los directorios de un PATH.
+    public static func findInPath(_ path: String, isExecutable: (String) -> Bool) -> String? {
+        path.split(separator: ":").map { "\($0)/gcloud" }.first(where: isExecutable)
+    }
+
     /// Lee lo que hay tras el marcador como `CLAVE=valor` separados por NUL.
     public static func parseLoginEnv(_ data: Data) -> [String: String]? {
         let marker = Data((envMarker + "\0").utf8)
@@ -56,11 +61,12 @@ public enum GcloudLocator {
         return env
     }
 
-    /// Ejecuta `shell -l -c script` y devuelve su stdout, o nil si falla o tarda más de `timeout`.
-    static func runLoginShell(_ shell: String, script: String, timeout: TimeInterval) -> Data? {
+    /// Ejecuta `shell <flags> -c script` y devuelve su stdout, o nil si falla o tarda más de `timeout`.
+    static func runLoginShell(_ shell: String, flags: [String] = ["-l"], script: String,
+                              timeout: TimeInterval) -> Data? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: shell)
-        p.arguments = ["-l", "-c", script]
+        p.arguments = flags + ["-c", script]
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
@@ -102,7 +108,14 @@ public enum GcloudLocator {
     /// Entorno completo de un shell de login (CLOUDSDK_*, proxy, PATH…), o nil si falla o tarda.
     public static func captureLoginEnvironment(shell: String, timeout: TimeInterval = 5) -> [String: String]? {
         let script = "printf '\(envMarker)\\000'; env -0"
-        return runLoginShell(shell, script: script, timeout: timeout).flatMap(parseLoginEnv)
+        // Interactivo y de login, como una ventana de Terminal: así se lee también ~/.zshrc,
+        // donde suelen estar el PATH de gcloud, CLOUDSDK_* o el proxy. Si falla, solo de login.
+        for flags in [["-i", "-l"], ["-l"]] {
+            if let env = runLoginShell(shell, flags: flags, script: script, timeout: timeout).flatMap(parseLoginEnv) {
+                return env
+            }
+        }
+        return nil
     }
 
     /// Combina todo con el sistema real.
@@ -117,7 +130,11 @@ public enum GcloudLocator {
             home: base["HOME"] ?? NSHomeDirectory(),
             isExecutable: { fm.isExecutableFile(atPath: $0) },
             loginShellLookup: {
-                guard let data = runLoginShell(shell, script: "command -v gcloud", timeout: 5) else { return nil }
+                if let env = loginEnv {
+                    return findInPath(env["PATH"] ?? "", isExecutable: { fm.isExecutableFile(atPath: $0) })
+                }
+                guard let data = runLoginShell(shell, flags: ["-i", "-l"], script: "command -v gcloud",
+                                               timeout: 5) else { return nil }
                 let line = String(decoding: data, as: UTF8.self)
                     .split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
                 return line.hasPrefix("/") && fm.isExecutableFile(atPath: line) ? line : nil

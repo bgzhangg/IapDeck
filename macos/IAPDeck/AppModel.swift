@@ -45,6 +45,9 @@ public final class AppModel {
     @ObservationIgnored lazy var rdpOpener: RdpOpener = WindowsAppOpener()
     @ObservationIgnored let runner: ProcessRunnerFunction
     @ObservationIgnored var sessionFactory: ((Instance, SessionKind) -> Session)?
+    @ObservationIgnored var locator: @Sendable (String?) -> GcloudEnvironment? = {
+        GcloudLocator.resolve(preferredPath: $0)
+    }
     @ObservationIgnored var pollInterval: TimeInterval = 3
     @ObservationIgnored var pollTimeout: TimeInterval = 180
 
@@ -64,13 +67,20 @@ public final class AppModel {
     // MARK: gcloud
 
     /// Busca gcloud (puede tardar unos segundos: lanza un shell de login) y recarga todo.
+    /// Si ya había uno y la nueva búsqueda falla, se sigue usando (las pestañas abiertas siguen a la vista).
     public func locateGcloud() async {
         isLocatingGcloud = true
         let preferred = config.gcloudPath
-        let found = await Task.detached { GcloudLocator.resolve(preferredPath: preferred) }.value
-        gcloud = found
+        let locator = self.locator
+        let found = await Task.detached { locator(preferred) }.value
         isLocatingGcloud = false
-        if found != nil { await reloadAll() }
+        if let found {
+            gcloud = found
+            await reloadAll()
+        } else if let current = gcloud {
+            let where_ = preferred.map { " en \($0)" } ?? ""
+            alertMessage = "No se encontró gcloud\(where_). Se sigue usando \(current.gcloudPath)."
+        }
     }
 
     // MARK: Proyectos

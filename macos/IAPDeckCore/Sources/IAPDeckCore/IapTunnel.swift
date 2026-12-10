@@ -100,7 +100,15 @@ public final class IapTunnel: @unchecked Sendable {
     }
 
     public func start(timeout: TimeInterval = 30, localPort: Int? = nil) async throws -> Int {
-        stop()
+        // Una sola sección: un stop() que llegue a partir de aquí cambia `generation` y se respeta.
+        let (gen, previous): (Int, Process?) = locked {
+            generation += 1
+            established = false
+            let p = process
+            process = nil
+            return (generation, p)
+        }
+        if let previous { Self.terminate(previous) }
         if let lp = localPort, isPortOpen(lp) { throw TunnelError.portInUse(lp) }
         let port = localPort ?? freePort()
 
@@ -120,11 +128,6 @@ public final class IapTunnel: @unchecked Sendable {
             if d.isEmpty { h.readabilityHandler = nil } else { stderr.append(d) }
         }
 
-        let gen: Int = locked {
-            generation += 1
-            established = false
-            return generation
-        }
         proc.terminationHandler = { [weak self] _ in
             guard let self else { return }
             let callback: (@Sendable (String) -> Void)? = self.locked {
@@ -190,14 +193,28 @@ public final class IapTunnel: @unchecked Sendable {
     }
 
     public func stop() {
-        let proc: Process? = locked {
+        if let proc = detach() { Self.terminate(proc) }
+    }
+
+    /// Como `stop()`, pero espera (hasta `timeout`) a que el proceso termine y libere el puerto.
+    public func stopAndWait(timeout: TimeInterval = 6) async {
+        guard let proc = detach() else { return }
+        Self.terminate(proc)
+        let deadline = Date().addingTimeInterval(timeout)
+        while proc.isRunning, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// Cancela cualquier arranque en curso y devuelve el proceso actual, si lo hay.
+    private func detach() -> Process? {
+        locked {
             generation += 1
             established = false
             let p = process
             process = nil
             return p
         }
-        if let proc { Self.terminate(proc) }
     }
 
     private static func message(_ stderr: String, status: Int32) -> String {

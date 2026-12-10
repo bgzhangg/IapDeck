@@ -63,6 +63,11 @@ public final class Config {
                        domain: entry["domain"] as? String ?? "")
     }
 
+    /// True si ya se guardó usuario/dominio para la VM (aunque estén vacíos).
+    public func hasRdpUser(_ key: String) -> Bool {
+        (data["rdp"] as? [String: Any])?[key] != nil
+    }
+
     public func setRdpUser(_ key: String, _ user: RdpUser) {
         var rdp = data["rdp"] as? [String: Any] ?? [:]
         var entry = rdp[key] as? [String: Any] ?? [:]

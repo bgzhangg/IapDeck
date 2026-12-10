@@ -32,6 +32,16 @@ private func readJSON(_ url: URL) throws -> [String: Any] {
         #expect(rdp?["p1/z/w"] == ["username": "admin", "domain": "CORP"])
     }
 
+    @Test func testHasRdpUser() throws {
+        let url = tempConfigURL()
+        let c = Config.load(from: url)
+        #expect(!c.hasRdpUser("k"))
+        c.setRdpUser("k", .init(username: "", domain: ""))
+        #expect(c.hasRdpUser("k"))
+        try c.save()
+        #expect(Config.load(from: url).hasRdpUser("k"))
+    }
+
     @Test func testUnknownRdpUserIsEmpty() {
         #expect(Config.load(from: tempConfigURL()).rdpUser("x") == .init(username: "", domain: ""))
     }

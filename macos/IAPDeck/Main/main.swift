@@ -1,0 +1,3 @@
+import IAPDeckKit
+
+IAPDeckApp.main()

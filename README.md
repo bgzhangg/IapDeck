@@ -68,6 +68,12 @@ y el rol `IAP-secured Tunnel User` (`roles/iap.tunnelResourceAccessor`).
 
 La configuración se guarda en `~/.config/iapdeck/config.json`.
 
+## macOS
+
+Hay una versión nativa para Mac (SwiftUI, macOS 14 o posterior) en [`macos/`](macos/README.md):
+la misma barra lateral, terminal SSH integrada y RDP con Windows App de Microsoft.
+Instrucciones de compilación y uso en [`macos/README.md`](macos/README.md).
+
 ## Limitaciones conocidas
 
 - GTK 4 no puede incrustar ventanas externas, así que RDP se abre en una ventana de

@@ -1,0 +1,59 @@
+import AppKit
+import SwiftTerm
+import SwiftUI
+
+/// Muestra la terminal de una sesión SSH. La terminal vive en `SshSession`, así que
+/// cambiar de pestaña no corta la conexión.
+struct SshSessionView: View {
+    let session: SshSession
+
+    var body: some View {
+        TerminalHost(terminal: session.terminalView)
+            .id(session.generation)
+            .overlay {
+                if session.ended {
+                    endedOverlay
+                }
+            }
+    }
+
+    private var endedOverlay: some View {
+        VStack(spacing: 10) {
+            Text("Sesión terminada").font(.headline)
+            if let code = session.exitCode, code != 0 {
+                Text("Código de salida \(code)").font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Reconectar") { session.reconnect() }
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(20)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct TerminalHost: NSViewRepresentable {
+    let terminal: LocalProcessTerminalView
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        attach(to: container)
+        return container
+    }
+
+    func updateNSView(_ container: NSView, context: Context) {
+        if terminal.superview !== container {
+            container.subviews.forEach { $0.removeFromSuperview() }
+            attach(to: container)
+        }
+    }
+
+    private func attach(to container: NSView) {
+        terminal.removeFromSuperview()
+        terminal.frame = container.bounds
+        terminal.autoresizingMask = [.width, .height]
+        container.addSubview(terminal)
+        DispatchQueue.main.async {
+            terminal.window?.makeFirstResponder(terminal)
+        }
+    }
+}

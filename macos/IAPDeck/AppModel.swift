@@ -221,7 +221,17 @@ public final class AppModel {
 
     /// Sesión real (se sustituye en los tests).
     func makeLiveSession(_ inst: Instance, _ kind: SessionKind) -> Session {
-        Session(instance: inst, kind: kind)
+        let session = Session(instance: inst, kind: kind)
+        guard let gcloud else { return session }
+        switch kind {
+        case .ssh:
+            let ssh = SshSession(instance: inst, gcloud: gcloud, fontSize: config.terminalFontSize)
+            session.ssh = ssh
+            ssh.start()
+        case .rdp:
+            break
+        }
+        return session
     }
 
     public var selectedSession: Session? {
@@ -301,7 +311,11 @@ public final class AppModel {
         applyFontSize()
     }
 
-    func applyFontSize() {}
+    func applyFontSize() {
+        for session in sessions {
+            session.ssh?.setFontSize(config.terminalFontSize)
+        }
+    }
 
     func saveConfig() {
         do { try config.save() } catch {

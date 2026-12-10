@@ -13,6 +13,7 @@ public final class Session: Identifiable {
     public let id = UUID()
     public let instance: Instance
     public let kind: SessionKind
+    public var ssh: SshSession?
 
     public init(instance: Instance, kind: SessionKind) {
         self.instance = instance
@@ -22,5 +23,7 @@ public final class Session: Identifiable {
     public var title: String { instance.name }
 
     /// Cierra el proceso o túnel de la sesión.
-    public func close() {}
+    public func close() {
+        ssh?.close()
+    }
 }

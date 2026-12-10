@@ -51,6 +51,9 @@ private struct SessionTab: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 6, height: 6)
             Image(systemName: session.kind == .ssh ? "apple.terminal" : "pc")
                 .foregroundStyle(.secondary)
             Text(session.title).lineLimit(1)
@@ -78,6 +81,11 @@ private struct SessionTab: View {
         .help("\(session.instance.project) / \(session.instance.zone)")
     }
 
+    private var statusColor: Color {
+        if let ssh = session.ssh { return ssh.ended ? .gray : .green }
+        return .gray
+    }
+
     private var tabFill: AnyShapeStyle {
         if selected { return AnyShapeStyle(Color.accentColor.opacity(0.22)) }
         if hovering { return AnyShapeStyle(.quaternary) }
@@ -91,6 +99,10 @@ struct SessionContentView: View {
     let session: Session
 
     var body: some View {
-        ContentUnavailableView(session.title, systemImage: session.kind == .ssh ? "apple.terminal" : "pc")
+        if let ssh = session.ssh {
+            SshSessionView(session: ssh)
+        } else {
+            ContentUnavailableView(session.title, systemImage: session.kind == .ssh ? "apple.terminal" : "pc")
+        }
     }
 }

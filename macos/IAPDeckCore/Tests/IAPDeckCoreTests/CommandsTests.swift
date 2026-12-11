@@ -4,6 +4,17 @@ import Testing
 private let inst = Instance(project: "p", zone: "z", name: "vm", status: "RUNNING", os: .linux)
 
 @Suite struct CommandsTests {
+    @Test func testProjectAndAccountCommands() {
+        #expect(Commands.listProjects() == ["gcloud", "projects", "list", "--format", "json"])
+        #expect(Commands.listOrganizations() == ["gcloud", "organizations", "list", "--format", "json"])
+        #expect(Commands.describeFolder("22")
+            == ["gcloud", "resource-manager", "folders", "describe", "22", "--format", "json"])
+        #expect(Commands.listAccounts() == ["gcloud", "auth", "list", "--format", "json"])
+        #expect(Commands.setAccount("a@b.com") == ["gcloud", "config", "set", "account", "a@b.com"])
+        #expect(Commands.login(account: nil) == ["gcloud", "auth", "login"])
+        #expect(Commands.login(account: "a@b.com") == ["gcloud", "auth", "login", "a@b.com"])
+    }
+
     @Test func testListInstances() {
         #expect(Commands.listInstances(project: "p")
             == ["gcloud", "compute", "instances", "list", "--project", "p", "--format", "json"])

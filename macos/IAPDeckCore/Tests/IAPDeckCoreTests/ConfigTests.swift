@@ -17,6 +17,20 @@ private func readJSON(_ url: URL) throws -> [String: Any] {
         #expect(Config.defaultURL().path.hasSuffix("Library/Application Support/IAP Deck/config.json"))
     }
 
+    @Test func testExpandedProjectsRoundTripKeepsLinuxKeys() throws {
+        let url = tempConfigURL()
+        let c = Config.load(from: url)
+        #expect(c.expandedProjects == [])
+        c.addProject("manual")
+        c.expandedProjects = ["b", "a"]
+        try c.save()
+        let c2 = Config.load(from: url)
+        #expect(c2.expandedProjects == ["b", "a"])
+        #expect(c2.projects == ["manual"])
+        let json = try readJSON(url)
+        #expect((json["macos"] as? [String: Any])?["expanded_projects"] as? [String] == ["b", "a"])
+    }
+
     @Test func testRoundTrip() throws {
         let url = tempConfigURL()
         let c = Config.load(from: url)

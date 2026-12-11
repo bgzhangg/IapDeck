@@ -108,4 +108,10 @@ public final class Config {
         get { (mac["terminal_font_size"] as? NSNumber)?.intValue ?? 13 }
         set { mac["terminal_font_size"] = newValue }
     }
+
+    /// Proyectos desplegados en la barra lateral (se recargan al abrir la app).
+    public var expandedProjects: [String] {
+        get { mac["expanded_projects"] as? [String] ?? [] }
+        set { mac["expanded_projects"] = newValue }
+    }
 }

@@ -32,4 +32,28 @@ public enum Commands {
         ["gcloud", "compute", "instances", "describe", inst.name] + location(inst)
             + ["--format", "value(status)"]
     }
+
+    public static func listProjects() -> [String] {
+        ["gcloud", "projects", "list", "--format", "json"]
+    }
+
+    public static func listOrganizations() -> [String] {
+        ["gcloud", "organizations", "list", "--format", "json"]
+    }
+
+    public static func describeFolder(_ id: String) -> [String] {
+        ["gcloud", "resource-manager", "folders", "describe", id, "--format", "json"]
+    }
+
+    public static func listAccounts() -> [String] {
+        ["gcloud", "auth", "list", "--format", "json"]
+    }
+
+    public static func setAccount(_ account: String) -> [String] {
+        ["gcloud", "config", "set", "account", account]
+    }
+
+    public static func login(account: String?) -> [String] {
+        ["gcloud", "auth", "login"] + (account.map { [$0] } ?? [])
+    }
 }

@@ -38,7 +38,7 @@ struct AppCommands: SwiftUI.Commands {
                 .keyboardShortcut("w", modifiers: [.command, .shift])
         }
         CommandGroup(after: .textEditing) {
-            Button("Buscar VM") { model.searchFocusRequest += 1 }
+            Button("Buscar") { model.searchFocusRequest += 1 }
                 .keyboardShortcut("f")
         }
         CommandMenu("Sesiones") {

@@ -51,16 +51,22 @@ IAPDECK_CONFIG=/tmp/iapdeck-prueba.json "build/IAP Deck.app/Contents/MacOS/IAP D
    (`gcloud auth login`) se abre en una pestaña y gcloud abre el navegador. Al terminar bien, la
    pestaña se cierra y todo se recarga. Si la sesión caduca, aparece un aviso con
    **Iniciar sesión**.
-2. **Proyectos**: la barra lateral muestra todos los proyectos que ve tu cuenta, agrupados por
-   organización (los que están en carpetas, en su organización; si no tienes acceso a la
-   carpeta, en «Carpetas sin acceso»). Al desplegar un proyecto se cargan sus VMs con su
+2. **Proyectos**: la barra lateral muestra los proyectos que has añadido, agrupados por
+   organización. Cada organización se pliega con un clic en su nombre (⌥⌘← / ⌥⌘→ pliegan o
+   despliegan todas) y la app lo recuerda. Al desplegar un proyecto se cargan sus VMs con su
    estado (verde: encendida, ámbar: en transición, gris: apagada), zona e IP interna; la app
    recuerda qué proyectos tenías desplegados. Si el proyecto da error (sin permisos, API
-   desactivada…), el motivo aparece bajo el proyecto.
-   - **Buscar** (⌘F): organización, proyecto (nombre o ID) o VM (nombre, IP o zona) de los
-     proyectos ya cargados.
-   - **Añadir proyecto** (⌘N): para proyectos que tu cuenta no lista (p. ej. si solo tienes
-     permisos de Compute). Aparecen en «Añadidos a mano».
+   desactivada…), el motivo aparece bajo el proyecto. Clic derecho en un proyecto:
+   Actualizar o **Quitar de la barra lateral**.
+   - **Añadir proyectos** (⌘N): muestra todas las organizaciones y proyectos que ve tu cuenta,
+     con buscador; marca los que quieras y pulsa Añadir. Los que están en carpetas aparecen en
+     su organización (o en «Carpetas sin acceso»). Abajo puedes escribir el ID de un proyecto
+     que tu cuenta no lista (p. ej. si solo tienes permisos de Compute); va a «Otros proyectos».
+   - **Favoritos**: clic derecho en una VM → **Añadir a favoritos**. Aparecen arriba, en
+     «Favoritos», con su proyecto, aunque el proyecto esté plegado. Se comparten con la versión
+     de Linux (clave `favorites`).
+   - **Buscar** (⌘F): organización, proyecto (nombre o ID) o VM (nombre, IP, zona o proyecto)
+     de los proyectos ya cargados.
 3. **Doble clic** en una VM (o clic derecho → Conectar):
    - **Linux**: se abre una pestaña con la terminal SSH. ⌘C/⌘V copian y pegan; ⌘+clic abre
      enlaces. Si la sesión termina, aparece **Reconectar**.
@@ -83,22 +89,23 @@ pulsas **Desconectar** o cierras la pestaña.
 
 | Acción | Atajo |
 |---|---|
-| Añadir proyecto a mano | ⌘N |
+| Añadir proyectos | ⌘N |
 | Buscar | ⌘F |
 | Actualizar | ⌘R |
 | Cerrar pestaña | ⌘W |
 | Cerrar ventana | ⇧⌘W |
 | Pestaña siguiente / anterior | ⌃⇥ / ⌃⇧⇥ |
 | Mostrar/ocultar barra lateral | ⌃⌘S |
+| Plegar / desplegar todas las organizaciones | ⌥⌘← / ⌥⌘→ |
 | Preferencias (ruta de gcloud, tamaño de letra) | ⌘, |
 
 ### Configuración y contraseñas
 
 - Configuración: `~/Library/Application Support/IAP Deck/config.json`, con el mismo formato
   que la versión de Linux (puedes copiar el `config.json` de Linux; las claves que la versión
-  de Mac no usa se conservan). `projects` son los proyectos añadidos a mano. Los ajustes
-  propios de Mac (ruta de gcloud, tamaño de letra, proyectos desplegados en
-  `expanded_projects`) van bajo la clave `macos` y los puertos RDP fijos bajo `rdp_ports`.
+  de Mac no usa se conservan). `projects` son los proyectos de la barra lateral y
+  `favorites` las VMs favoritas. Los ajustes propios de Mac (ruta de gcloud, tamaño de letra,
+  proyectos desplegados en `expanded_projects`, organizaciones plegadas en `collapsed_groups`) van bajo la clave `macos` y los puertos RDP fijos bajo `rdp_ports`.
 - Contraseñas RDP: solo en el Llavero, servicio `io.github.bgzhangg.IapDeck.rdp`. Nunca en
   la configuración, en el `.rdp` ni en la línea de comandos.
 - `gcloud` se busca en la ruta de Preferencias, `/opt/homebrew/bin`, `/usr/local/bin`,

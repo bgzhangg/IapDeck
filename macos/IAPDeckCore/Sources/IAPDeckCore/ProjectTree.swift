@@ -69,13 +69,6 @@ public func buildProjectGroups(projects: [CloudProject], organizations: [Organiz
         }
     }
     var groups: [ProjectGroup] = []
-    let listed = Set(projects.map(\.id))
-    var seenManual: Set<String> = []
-    let manualOnly = manual.filter { !listed.contains($0) && seenManual.insert($0).inserted }
-    if !manualOnly.isEmpty {
-        groups.append(ProjectGroup(id: "manual", title: "Añadidos a mano", kind: .manual,
-                                   projects: manualOnly.map { CloudProject(id: $0, name: $0, parent: nil) }))
-    }
     let orgGroups = byOrg.map { id, ps in
         ProjectGroup(id: "org:\(id)", title: names[id] ?? "Organización \(id)", kind: .organization,
                      projects: sortedProjects(ps))
@@ -92,7 +85,24 @@ public func buildProjectGroups(projects: [CloudProject], organizations: [Organiz
         groups.append(ProjectGroup(id: "no-access", title: "Carpetas sin acceso", kind: .noAccessFolders,
                                    projects: sortedProjects(noAccess)))
     }
+    // Proyectos añadidos que la cuenta no lista (p. ej. solo con permisos de Compute).
+    let listed = Set(projects.map(\.id))
+    var seenManual: Set<String> = []
+    let manualOnly = manual.filter { !listed.contains($0) && seenManual.insert($0).inserted }
+    if !manualOnly.isEmpty {
+        groups.append(ProjectGroup(id: "manual", title: "Otros proyectos", kind: .manual,
+                                   projects: manualOnly.map { CloudProject(id: $0, name: $0, parent: nil) }))
+    }
     return groups
+}
+
+/// Grupos de la barra lateral: solo los proyectos añadidos, cada uno en su organización.
+public func buildSidebarGroups(projects: [CloudProject], organizations: [Organization],
+                               folderOrganizations: [String: String], added: [String]) -> [ProjectGroup] {
+    let wanted = Set(added)
+    return buildProjectGroups(projects: projects.filter { wanted.contains($0.id) },
+                              organizations: organizations, folderOrganizations: folderOrganizations,
+                              manual: added)
 }
 
 public struct FilteredProject: Equatable, Sendable {

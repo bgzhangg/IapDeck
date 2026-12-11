@@ -55,14 +55,14 @@ private func vm(_ project: String, _ name: String, ip: String? = nil, zone: Stri
             folderOrganizations: ["f1": "1"],
             manual: ["solo-mano", "a"])
         #expect(groups.map(\.title)
-            == ["Añadidos a mano", "alfa.com", "beta.com", "Organización 42", "Sin organización", "Carpetas sin acceso"])
-        #expect(groups.map(\.id) == ["manual", "org:1", "org:2", "org:42", "no-org", "no-access"])
-        #expect(groups[0].projects.map(\.id) == ["solo-mano"])
-        #expect(groups[1].projects.map(\.id) == ["b", "f"])
-        #expect(groups[2].projects.map(\.id) == ["a", "z"])
-        #expect(groups[4].projects.map(\.id) == ["s"])
-        #expect(groups[5].projects.map(\.id) == ["g"])
-        #expect(groups[0].kind == .manual && groups[1].kind == .organization)
+            == ["alfa.com", "beta.com", "Organización 42", "Sin organización", "Carpetas sin acceso", "Otros proyectos"])
+        #expect(groups.map(\.id) == ["org:1", "org:2", "org:42", "no-org", "no-access", "manual"])
+        #expect(groups[0].projects.map(\.id) == ["b", "f"])
+        #expect(groups[1].projects.map(\.id) == ["a", "z"])
+        #expect(groups[3].projects.map(\.id) == ["s"])
+        #expect(groups[4].projects.map(\.id) == ["g"])
+        #expect(groups[5].projects.map(\.id) == ["solo-mano"])
+        #expect(groups[5].kind == .manual && groups[0].kind == .organization)
     }
 
     @Test func testManualProjectListedByAccountAppearsOnce() {
@@ -70,6 +70,18 @@ private func vm(_ project: String, _ name: String, ip: String? = nil, zone: Stri
                                         folderOrganizations: [:], manual: ["p"])
         #expect(groups.map(\.id) == ["org:1"])
         #expect(groups.flatMap(\.projects).map(\.id) == ["p"])
+    }
+
+    /// Barra lateral: solo los proyectos añadidos, en su organización.
+    @Test func testSidebarGroupsOnlyAddedProjects() {
+        let cloud = [proj("a", "Alfa", org("1")), proj("b", "Beta", org("2")), proj("c", "Gamma", folder("f1"))]
+        let groups = buildSidebarGroups(projects: cloud,
+                                        organizations: [Organization(id: "1", displayName: "uno.com")],
+                                        folderOrganizations: ["f1": "1"], added: ["c", "x", "a"])
+        #expect(groups.map(\.id) == ["org:1", "manual"])
+        #expect(groups[0].projects.map(\.id) == ["a", "c"])
+        #expect(groups[1].projects.map(\.id) == ["x"])
+        #expect(buildSidebarGroups(projects: cloud, organizations: [], folderOrganizations: [:], added: []).isEmpty)
     }
 
     private var sample: [ProjectGroup] {

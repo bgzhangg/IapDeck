@@ -65,12 +65,13 @@ final class Box<T> {
 
 @MainActor
 private func makeModel(_ runner: FakeRunner, projects: [String] = ["p1"],
-                       expanded: [String] = []) -> (AppModel, URL) {
+                       expanded: [String] = [], favorites: [String] = []) -> (AppModel, URL) {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("iapdeck-app-\(UUID().uuidString)/config.json")
     let config = Config.load(from: url)
     projects.forEach(config.addProject)
     config.expandedProjects = expanded
+    favorites.forEach { config.setFavorite($0, true) }
     let model = AppModel(config: config,
                          gcloud: GcloudEnvironment(gcloudPath: "/fake/gcloud", environment: ["A": "1"]),
                          runner: { await runner.run($0, $1) },
@@ -152,10 +153,13 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
             """, stderr: "")
         runner.responses["organizations list"] = ProcessResult(status: 0, stdout: #"[{"name": "organizations/1", "displayName": "cliente-a.com"}]"#, stderr: "")
         runner.responses["resource-manager folders describe f1"] = ProcessResult(status: 0, stdout: #"{"parent": "organizations/1"}"#, stderr: "")
-        let (model, _) = makeModel(runner, projects: [])
+        let (model, _) = makeModel(runner, projects: ["p2", "p1"])
         await model.reloadTree()
-        #expect(model.groups.map(\.title) == ["cliente-a.com", "Sin organización"])
+        // Barra lateral: solo los añadidos. Explorador (⌘N): todo lo que ve la cuenta.
+        #expect(model.groups.map(\.title) == ["cliente-a.com"])
         #expect(model.groups[0].projects.map(\.id) == ["p1", "p2"])
+        #expect(model.allGroups.map(\.title) == ["cliente-a.com", "Sin organización"])
+        #expect(model.allGroups[1].projects.map(\.id) == ["p3"])
         #expect(model.treeError == nil)
         #expect(!model.isLoadingTree)
         #expect(runner.calls("resource-manager folders describe").count == 1)
@@ -168,7 +172,8 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         runner.responses["organizations list"] = ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.organizations.list) PERMISSION_DENIED")
         let (model, _) = makeModel(runner, projects: [])
         await model.reloadTree()
-        #expect(model.groups.map(\.title) == ["Organización 77"])
+        #expect(model.allGroups.map(\.title) == ["Organización 77"])
+        #expect(model.groups.isEmpty)
         #expect(model.treeError == nil)
     }
 
@@ -237,6 +242,50 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         await model.setExpanded("p1", true)
         #expect(model.projectStates["p1"]?.loaded == true)
         #expect(model.projectStates["p1"]?.error == nil)
+    }
+
+    @Test func testToggleFavoritesPersist() async {
+        let (model, url) = makeModel(FakeRunner())
+        model.setFavorite([linux, windows], true)
+        #expect(model.isFavorite(linux.key) && model.isFavorite(windows.key))
+        #expect(Config.load(from: url).favorites == [linux.key, windows.key])
+        model.setFavorite([linux], false)
+        #expect(!model.isFavorite(linux.key))
+        #expect(Config.load(from: url).favorites == [windows.key])
+    }
+
+    @Test func testFavoriteInstancesInConfigOrderWithMissingAndSearch() async {
+        let runner = FakeRunner()
+        runner.listResult = ProcessResult(status: 0, stdout: instancesJSON([("web", "RUNNING", false), ("db", "RUNNING", false)]), stderr: "")
+        let (model, _) = makeModel(runner, favorites: ["p1/europe-west1-b/web", "p1/z/gone", "p1/europe-west1-b/db"])
+        #expect(model.favoriteInstances.isEmpty)
+        #expect(model.missingFavoritesCount == 3)
+        await model.reload(project: "p1")
+        #expect(model.favoriteInstances.map(\.name) == ["web", "db"])
+        #expect(model.missingFavoritesCount == 1)
+        model.searchText = "10.1.2.2"
+        #expect(model.filteredFavorites.map(\.name) == ["db"])
+    }
+
+    @Test func testReloadAllLoadsFavoriteProjects() async {
+        let runner = FakeRunner()
+        let (model, _) = makeModel(runner, projects: ["p1", "p2"], favorites: ["p2/z/x"])
+        await model.reloadAll()
+        #expect(runner.calls("compute instances list").map { $0[5] } == ["p2"])
+    }
+
+    @Test func testCollapseGroupsPersist() async {
+        let (model, url) = makeModel(FakeRunner())
+        await model.reloadTree()
+        model.setGroupCollapsed("favorites", true)
+        model.setGroupCollapsed("manual", true)
+        #expect(model.isGroupCollapsed("manual"))
+        #expect(Config.load(from: url).collapsedGroups == ["favorites", "manual"])
+        model.setAllGroupsCollapsed(false)
+        #expect(Config.load(from: url).collapsedGroups == ["favorites"])
+        model.setGroupCollapsed("favorites", false)
+        model.setAllGroupsCollapsed(true)
+        #expect(Config.load(from: url).collapsedGroups == ["manual"])
     }
 
     @Test func testExpandLoadsOnceAndPersists() async {
@@ -333,6 +382,16 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         #expect(model.groups.isEmpty)
         #expect(model.expandedProjects.isEmpty)
         #expect(Config.load(from: url).projects.isEmpty)
+    }
+
+    @Test func testAddProjectsFromExplorer() async throws {
+        let runner = FakeRunner()
+        let (model, url) = makeModel(runner)
+        await model.addProjects(["p2", " p3 ", "p1", ""])
+        #expect(Config.load(from: url).projects == ["p1", "p2", "p3"])
+        #expect(model.expandedProjects == ["p2", "p3"])
+        #expect(Set(runner.calls("compute instances list").map { $0[5] }) == ["p2", "p3"])
+        #expect(model.groups.flatMap(\.projects).map(\.id).sorted() == ["p1", "p2", "p3"])
     }
 
     @Test func testPowerActionPollsUntilTargetAndReloads() async {

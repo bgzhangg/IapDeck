@@ -15,7 +15,6 @@ private struct PowerConfirmation: Identifiable {
 struct SidebarView: View {
     @Bindable var model: AppModel
     @ViewState private var selection: Set<String> = []
-    @ViewState private var collapsedGroups: Set<String> = []
     @ViewState private var confirmation: PowerConfirmation?
     @FocusState private var searchFocused: Bool
 
@@ -31,19 +30,26 @@ struct SidebarView: View {
             searchField
             treeStatus
             List(selection: $selection) {
+                favoritesSection
                 ForEach(model.filteredGroups, id: \.group.id) { fg in
-                    Section(isExpanded: groupBinding(fg.group.id)) {
-                        ForEach(fg.projects, id: \.project.id) { fp in
-                            DisclosureGroup(isExpanded: projectBinding(fp)) {
-                                projectContent(fp)
-                            } label: {
-                                ProjectRow(project: fp.project, state: model.projectStates[fp.project.id])
-                                    .contextMenu { projectMenu(fp.project, in: fg.group) }
+                    Section {
+                        if isExpanded(fg.group.id) {
+                            ForEach(fg.projects, id: \.project.id) { fp in
+                                DisclosureGroup(isExpanded: projectBinding(fp)) {
+                                    projectContent(fp)
+                                } label: {
+                                    ProjectRow(project: fp.project, state: model.projectStates[fp.project.id])
+                                        .contextMenu { projectMenu(fp.project, in: fg.group) }
+                                }
                             }
                         }
                     } header: {
-                        Text(fg.group.title)
+                        GroupHeader(title: fg.group.title, count: fg.projects.count,
+                                    collapsed: !isExpanded(fg.group.id),
+                                    toggle: { toggleGroup(fg.group.id) })
+                            .contextMenu { groupMenu }
                     }
+                    .collapsible(false)
                 }
             }
             .listStyle(.sidebar)
@@ -63,7 +69,7 @@ struct SidebarView: View {
                 Button { model.showAddProject = true } label: {
                     Label("Añadir proyecto", systemImage: "plus")
                 }
-                .help("Añadir un proyecto a mano (⌘N)")
+                .help("Añadir proyectos (⌘N)")
             }
         }
         .onChange(of: model.searchFocusRequest) { searchFocused = true }
@@ -73,6 +79,53 @@ struct SidebarView: View {
             }
             Button("Cancelar", role: .cancel) {}
         }
+    }
+
+    private static let favoriteTagPrefix = "fav:"
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        let id = AppModel.favoritesGroupID
+        let shown = model.filteredFavorites
+        if !model.favorites.isEmpty && (!searching || !shown.isEmpty) {
+            Section {
+                if isExpanded(id) {
+                    ForEach(shown) { inst in
+                        VMRow(instance: inst, busy: model.busyInstances.contains(inst.key), showProject: true)
+                            .tag(Self.favoriteTagPrefix + inst.key)
+                    }
+                    if !searching && model.missingFavoritesCount > 0 {
+                        Text(model.missingFavoritesCount == 1
+                             ? "1 favorita aún sin cargar"
+                             : "\(model.missingFavoritesCount) favoritas aún sin cargar")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
+                    }
+                }
+            } header: {
+                GroupHeader(title: "Favoritos", systemImage: "star.fill", count: model.favorites.count,
+                            collapsed: !isExpanded(id), toggle: { toggleGroup(id) })
+                    .contextMenu { groupMenu }
+            }
+            .collapsible(false)
+        }
+    }
+
+    @ViewBuilder
+    private var groupMenu: some View {
+        Button("Plegar todas las organizaciones") { model.setAllGroupsCollapsed(true) }
+        Button("Desplegar todas las organizaciones") { model.setAllGroupsCollapsed(false) }
+    }
+
+    /// Mientras se busca, todos los grupos se ven abiertos.
+    private func isExpanded(_ groupID: String) -> Bool {
+        searching || !model.isGroupCollapsed(groupID)
+    }
+
+    private func toggleGroup(_ groupID: String) {
+        guard !searching else { return }
+        model.setGroupCollapsed(groupID, !model.isGroupCollapsed(groupID))
     }
 
     @ViewBuilder
@@ -99,13 +152,13 @@ struct SidebarView: View {
     private var emptyState: some View {
         if searching && model.filteredGroups.isEmpty && !model.groups.isEmpty {
             ContentUnavailableView.search(text: model.searchText)
-        } else if model.groups.isEmpty && model.treeLoaded && !model.isLoadingTree {
+        } else if model.groups.isEmpty && !searching {
             ContentUnavailableView {
                 Label("Sin proyectos", systemImage: "cloud")
             } description: {
-                Text("Tu cuenta no ve ningún proyecto. Puedes añadir uno a mano con ⌘N.")
+                Text("Elige los proyectos de tus organizaciones que quieres tener a mano (⌘N).")
             } actions: {
-                Button("Añadir proyecto…") { model.showAddProject = true }
+                Button("Añadir proyectos…") { model.showAddProject = true }
             }
         }
     }
@@ -128,7 +181,8 @@ struct SidebarView: View {
                     .selectionDisabled()
             }
             ForEach(vms) { inst in
-                VMRow(instance: inst, busy: model.busyInstances.contains(inst.key))
+                VMRow(instance: inst, busy: model.busyInstances.contains(inst.key),
+                      favorite: model.isFavorite(inst.key))
                     .tag(inst.key)
             }
         }
@@ -137,10 +191,8 @@ struct SidebarView: View {
     @ViewBuilder
     private func projectMenu(_ project: CloudProject, in group: ProjectGroup) -> some View {
         Button("Actualizar") { Task { await model.reload(project: project.id) } }
-        if group.kind == .manual {
-            Divider()
-            Button("Quitar proyecto", role: .destructive) { model.removeProject(project.id) }
-        }
+        Divider()
+        Button("Quitar de la barra lateral") { model.removeProject(project.id) }
     }
 
     private var searchField: some View {
@@ -171,6 +223,12 @@ struct SidebarView: View {
             Button("Encender") { for i in insts { Task { await model.powerAction(.start, on: i) } } }
             Button("Apagar…") { confirmation = PowerConfirmation(action: .stop, instances: insts) }
             Button("Reiniciar…") { confirmation = PowerConfirmation(action: .reset, instances: insts) }
+            Divider()
+            if insts.allSatisfy({ model.isFavorite($0.key) }) {
+                Button("Quitar de favoritos") { model.setFavorite(insts, false) }
+            } else {
+                Button("Añadir a favoritos") { model.setFavorite(insts, true) }
+            }
             if insts.count == 1, let inst = insts.first, inst.isWindows {
                 Divider()
                 Button("Cambiar credenciales…") {
@@ -181,19 +239,13 @@ struct SidebarView: View {
     }
 
     private func instances(_ keys: Set<String>) -> [Instance] {
-        keys.compactMap(model.instance(forKey:)).sorted { $0.name < $1.name }
+        // Las filas de Favoritos llevan otra etiqueta para no chocar con la misma VM en su proyecto.
+        let plain = Set(keys.map { $0.hasPrefix(Self.favoriteTagPrefix) ? String($0.dropFirst(Self.favoriteTagPrefix.count)) : $0 })
+        return plain.compactMap(model.instance(forKey:)).sorted { $0.name < $1.name }
     }
 
     private func connect(_ insts: [Instance]) {
         Task { for inst in insts { await model.connect(inst) } }
-    }
-
-    private func groupBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { searching || !collapsedGroups.contains(id) },
-                set: { open in
-                    guard !searching else { return }
-                    if open { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) }
-                })
     }
 
     /// Mientras se busca, los proyectos con VMs coincidentes se ven abiertos.

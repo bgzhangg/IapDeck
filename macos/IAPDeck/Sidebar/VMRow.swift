@@ -4,6 +4,9 @@ import SwiftUI
 struct VMRow: View {
     let instance: Instance
     let busy: Bool
+    var favorite = false
+    /// En Favoritos se muestra el proyecto en lugar de la zona.
+    var showProject = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -23,6 +26,12 @@ struct VMRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if favorite {
+                Image(systemName: "star.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.yellow)
+                    .help("Favorita")
+            }
             if busy {
                 ProgressView().controlSize(.small)
             }
@@ -31,7 +40,8 @@ struct VMRow: View {
     }
 
     private var detail: String {
-        [instance.zone, instance.internalIP].compactMap { $0 }.joined(separator: " · ")
+        [showProject ? instance.project : instance.zone, instance.internalIP]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     private var dotColor: Color {

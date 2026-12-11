@@ -30,8 +30,10 @@ public final class AppModel {
     public let config: Config
     public var gcloud: GcloudEnvironment?
     public var isLocatingGcloud = false
-    /// Árbol de la barra lateral: organizaciones (y otros grupos) con sus proyectos.
+    /// Árbol de la barra lateral: los proyectos añadidos, por organización.
     public var groups: [ProjectGroup] = []
+    /// Todo lo que ve la cuenta, por organización (para el explorador de «Añadir proyectos»).
+    public var allGroups: [ProjectGroup] = []
     public var isLoadingTree = false
     public var treeError: String?
     /// `projects list` ha funcionado al menos una vez con la cuenta actual.
@@ -40,6 +42,10 @@ public final class AppModel {
     public var projectStates: [String: ProjectState] = [:]
     /// Proyectos desplegados en la barra lateral (se guardan en la config).
     public var expandedProjects: Set<String>
+    /// Claves «proyecto/zona/vm» de las VMs favoritas (formato Linux), en su orden.
+    public var favorites: [String]
+    /// Grupos plegados de la barra lateral (ids de `ProjectGroup` y «favorites»).
+    public var collapsedGroups: Set<String>
     /// Aviso de sesión de gcloud caducada o sin cuenta activa.
     public var authProblem: String?
     /// Cuenta activa de gcloud y las demás disponibles.
@@ -87,6 +93,8 @@ public final class AppModel {
         self.runner = runner
         self.sessionFactory = sessionFactory
         self.expandedProjects = Set(config.expandedProjects)
+        self.favorites = config.favorites
+        self.collapsedGroups = Set(config.collapsedGroups)
         rebuildGroups()
     }
 
@@ -112,8 +120,10 @@ public final class AppModel {
     // MARK: Árbol de proyectos
 
     private func rebuildGroups() {
-        groups = buildProjectGroups(projects: cloudProjects, organizations: organizations,
-                                    folderOrganizations: folderOrganizations, manual: config.projects)
+        groups = buildSidebarGroups(projects: cloudProjects, organizations: organizations,
+                                    folderOrganizations: folderOrganizations, added: config.projects)
+        allGroups = buildProjectGroups(projects: cloudProjects, organizations: organizations,
+                                       folderOrganizations: folderOrganizations, manual: [])
     }
 
     /// Pide a gcloud los proyectos y organizaciones de la cuenta y rehace el árbol.
@@ -230,21 +240,85 @@ public final class AppModel {
         await reloadTree()
         let visible = Set(groups.flatMap(\.projects).map(\.id))
         await withTaskGroup(of: Void.self) { group in
-            for p in expandedProjects.intersection(visible).sorted() {
+            // Los proyectos con favoritos se cargan aunque estén plegados.
+            let wanted = expandedProjects.union(favorites.compactMap(Self.project(ofKey:)))
+            for p in wanted.intersection(visible).sorted() {
                 group.addTask { await self.reload(project: p) }
             }
         }
     }
 
-    /// Añade a mano un proyecto que la cuenta no lista (p. ej. solo con permisos de Compute).
+    // MARK: Favoritos y grupos plegados
+
+    public static let favoritesGroupID = "favorites"
+
+    static func project(ofKey key: String) -> String? {
+        key.split(separator: "/", omittingEmptySubsequences: false).first.map(String.init)
+    }
+
+    public func isFavorite(_ key: String) -> Bool { favorites.contains(key) }
+
+    public func setFavorite(_ instances: [Instance], _ favorite: Bool) {
+        for inst in instances { config.setFavorite(inst.key, favorite) }
+        favorites = config.favorites
+        saveConfig()
+    }
+
+    /// Favoritas cuyas VMs ya están cargadas, en el orden en que se añadieron.
+    public var favoriteInstances: [Instance] {
+        favorites.compactMap(instance(forKey:))
+    }
+
+    /// Favoritas que aún no se han cargado (proyecto sin cargar, con error o VM borrada).
+    public var missingFavoritesCount: Int {
+        favorites.count - favoriteInstances.count
+    }
+
+    public var filteredFavorites: [Instance] {
+        filterInstances(favoriteInstances, query: searchText)
+    }
+
+    public func isGroupCollapsed(_ id: String) -> Bool { collapsedGroups.contains(id) }
+
+    public func setGroupCollapsed(_ id: String, _ collapsed: Bool) {
+        guard collapsedGroups.contains(id) != collapsed else { return }
+        if collapsed { collapsedGroups.insert(id) } else { collapsedGroups.remove(id) }
+        saveCollapsedGroups()
+    }
+
+    /// Pliega o despliega todas las organizaciones (y demás grupos de proyectos), no los favoritos.
+    public func setAllGroupsCollapsed(_ collapsed: Bool) {
+        let ids = Set(groups.map(\.id))
+        if collapsed { collapsedGroups.formUnion(ids) } else { collapsedGroups.subtract(ids) }
+        saveCollapsedGroups()
+    }
+
+    private func saveCollapsedGroups() {
+        config.collapsedGroups = collapsedGroups.sorted()
+        saveConfig()
+    }
+
+    /// Añade un proyecto a la barra lateral (del explorador o escrito a mano).
     public func addProject(_ id: String) async {
-        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        config.addProject(trimmed)
+        await addProjects([id])
+    }
+
+    /// Añade varios proyectos a la barra lateral y carga sus VMs.
+    public func addProjects(_ ids: [String]) async {
+        let existing = Set(config.projects)
+        let new = ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !existing.contains($0) }
+        guard !new.isEmpty else { return }
+        new.forEach(config.addProject)
+        new.forEach { markExpanded($0, true) }
         saveConfig()
         rebuildGroups()
-        await setExpanded(trimmed, true)
+        await withTaskGroup(of: Void.self) { group in
+            for p in new { group.addTask { await self.loadIfNeeded(p) } }
+        }
     }
+
+    public func isAdded(_ project: String) -> Bool { config.projects.contains(project) }
 
     public func removeProject(_ id: String) {
         config.removeProject(id)

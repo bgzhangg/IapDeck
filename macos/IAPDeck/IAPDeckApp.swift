@@ -28,7 +28,7 @@ struct AppCommands: SwiftUI.Commands {
     var body: some SwiftUI.Commands {
         SidebarCommands()
         CommandGroup(replacing: .newItem) {
-            Button("Añadir proyecto…") { model.showAddProject = true }
+            Button("Añadir proyectos…") { model.showAddProject = true }
                 .keyboardShortcut("n")
         }
         CommandGroup(replacing: .saveItem) {
@@ -36,6 +36,12 @@ struct AppCommands: SwiftUI.Commands {
                 .keyboardShortcut("w")
             Button("Cerrar ventana") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .sidebar) {
+            Button("Plegar todas las organizaciones") { model.setAllGroupsCollapsed(true) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            Button("Desplegar todas las organizaciones") { model.setAllGroupsCollapsed(false) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
         }
         CommandGroup(after: .textEditing) {
             Button("Buscar") { model.searchFocusRequest += 1 }

@@ -117,6 +117,20 @@ y el usuario lo echa en falta.
   CUENTA) ha caducado» con **Iniciar sesión** (inicia sesión con la cuenta activa).
 - Sin cuenta activa → mismo aviso con «No hay ninguna cuenta activa» y **Iniciar sesión**.
 
+## Cambio del 2026-12-11: barra con tus proyectos, explorador al añadir y favoritos
+
+Tras probar el enfoque A, el usuario pidió que por defecto **no salgan todas las
+organizaciones**: ver todos los proyectos y organizaciones es para el momento de añadir.
+
+- La barra lateral muestra solo los proyectos de `projects` (como en Linux), agrupados por
+  organización; los que la cuenta no lista van a «Otros proyectos».
+- «Añadir proyectos» (⌘N) es un explorador con todas las organizaciones y proyectos de la
+  cuenta, buscador, selección múltiple y un campo para un ID que la cuenta no lista.
+- **Favoritos** (clave `favorites` de Linux, claves «proyecto/zona/vm»): sección arriba de
+  todo; sus proyectos se cargan al abrir aunque estén plegados.
+- Las organizaciones (y Favoritos) se pliegan con un clic en la cabecera, con la flecha siempre
+  visible; se recuerda en `macos.collapsed_groups`. ⌥⌘← / ⌥⌘→ pliegan o despliegan todas.
+
 ## Lo que queda al constructor
 
 - Organización del código en `IAPDeckCore` y en la app, y cómo se modelan árbol y búsqueda.

@@ -52,7 +52,7 @@ IAPDECK_CONFIG=/tmp/iapdeck-prueba.json "build/IAP Deck.app/Contents/MacOS/IAP D
    pestaña se cierra y todo se recarga. Si la sesión caduca, aparece un aviso con
    **Iniciar sesión**.
 2. **Proyectos**: la barra lateral muestra los proyectos que has añadido, agrupados por
-   organización. Cada organización se pliega con un clic en su nombre (⌥⌘← / ⌥⌘→ pliegan o
+   organización. Cada organización se pliega con un clic en su nombre (⌃⌘← / ⌃⌘→ pliegan o
    despliegan todas) y la app lo recuerda. Al desplegar un proyecto se cargan sus VMs con su
    estado (verde: encendida, ámbar: en transición, gris: apagada), zona e IP interna; la app
    recuerda qué proyectos tenías desplegados. Si el proyecto da error (sin permisos, API
@@ -96,7 +96,7 @@ pulsas **Desconectar** o cierras la pestaña.
 | Cerrar ventana | ⇧⌘W |
 | Pestaña siguiente / anterior | ⌃⇥ / ⌃⇧⇥ |
 | Mostrar/ocultar barra lateral | ⌃⌘S |
-| Plegar / desplegar todas las organizaciones | ⌥⌘← / ⌥⌘→ |
+| Plegar / desplegar todas las organizaciones | ⌃⌘← / ⌃⌘→ |
 | Preferencias (ruta de gcloud, tamaño de letra) | ⌘, |
 
 ### Configuración y contraseñas

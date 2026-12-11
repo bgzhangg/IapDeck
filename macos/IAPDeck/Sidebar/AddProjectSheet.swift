@@ -14,9 +14,12 @@ struct AddProjectSheet: View {
         filterGroups(model.allGroups, instances: [:], query: query)
     }
 
+    private var trimmedManual: String { manualID.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var toAdd: [String] {
-        let manual = manualID.trimmingCharacters(in: .whitespacesAndNewlines)
-        return chosen.sorted() + (manual.isEmpty || model.isAdded(manual) ? [] : [manual])
+        var ids = chosen
+        if !trimmedManual.isEmpty && !model.isAdded(trimmedManual) { ids.insert(trimmedManual) }
+        return ids.sorted()
     }
 
     var body: some View {
@@ -60,6 +63,11 @@ struct AddProjectSheet: View {
                     .onSubmit(add)
             }
             .help("Para proyectos que tu cuenta no lista, p. ej. si solo tienes permisos de Compute")
+            if !trimmedManual.isEmpty && model.isAdded(trimmedManual) {
+                Text("\(trimmedManual) ya está en la barra lateral.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             HStack {
                 Text(toAdd.isEmpty ? "" : (toAdd.count == 1 ? "1 proyecto" : "\(toAdd.count) proyectos"))
@@ -110,6 +118,20 @@ struct AddProjectSheet: View {
         if model.allGroups.isEmpty {
             if model.isLoadingTree {
                 ProgressView("Cargando organizaciones y proyectos…")
+            } else if model.treeError != nil || model.authProblem != nil {
+                ContentUnavailableView {
+                    Label("No se pudieron cargar los proyectos", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(model.treeError ?? model.authProblem ?? "")
+                } actions: {
+                    Button("Reintentar") { Task { await model.reloadTree() } }
+                    if model.authProblem != nil {
+                        Button("Iniciar sesión") {
+                            dismiss()
+                            model.openLogin(account: model.account)
+                        }
+                    }
+                }
             } else {
                 ContentUnavailableView("Sin proyectos", systemImage: "cloud",
                                        description: Text("Tu cuenta no ve ningún proyecto. Puedes escribir su ID abajo."))

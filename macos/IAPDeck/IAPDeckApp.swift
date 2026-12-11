@@ -39,9 +39,9 @@ struct AppCommands: SwiftUI.Commands {
         }
         CommandGroup(after: .sidebar) {
             Button("Plegar todas las organizaciones") { model.setAllGroupsCollapsed(true) }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
             Button("Desplegar todas las organizaciones") { model.setAllGroupsCollapsed(false) }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
         }
         CommandGroup(after: .textEditing) {
             Button("Buscar") { model.searchFocusRequest += 1 }

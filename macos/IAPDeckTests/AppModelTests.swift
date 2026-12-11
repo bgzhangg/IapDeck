@@ -259,12 +259,46 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         runner.listResult = ProcessResult(status: 0, stdout: instancesJSON([("web", "RUNNING", false), ("db", "RUNNING", false)]), stderr: "")
         let (model, _) = makeModel(runner, favorites: ["p1/europe-west1-b/web", "p1/z/gone", "p1/europe-west1-b/db"])
         #expect(model.favoriteInstances.isEmpty)
-        #expect(model.missingFavoritesCount == 3)
         await model.reload(project: "p1")
         #expect(model.favoriteInstances.map(\.name) == ["web", "db"])
-        #expect(model.missingFavoritesCount == 1)
         model.searchText = "10.1.2.2"
-        #expect(model.filteredFavorites.map(\.name) == ["db"])
+        #expect(model.filteredFavorites.map(\.key) == ["p1/europe-west1-b/db"])
+        model.searchText = "gone"
+        #expect(model.filteredFavorites.map(\.key) == ["p1/z/gone"])
+    }
+
+    @Test func testFavoriteEntriesExplainMissing() async {
+        let runner = FakeRunner()
+        runner.listResult = ProcessResult(status: 0, stdout: instancesJSON([("web", "RUNNING", false)]), stderr: "")
+        let (model, _) = makeModel(runner, projects: ["p1", "p2"],
+                                   favorites: ["p1/europe-west1-b/web", "p1/europe-west1-b/gone", "p9/z/x", "p2/z/y"])
+        #expect(model.favoriteEntries.map(\.note) == ["Cargando…", "Cargando…", "Proyecto no añadido", "Cargando…"])
+        await model.reload(project: "p1")
+        runner.listResult = ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.compute.instances.list) Sin permiso")
+        await model.reload(project: "p2")
+        let entries = model.favoriteEntries
+        #expect(entries.map(\.key) == ["p1/europe-west1-b/web", "p1/europe-west1-b/gone", "p9/z/x", "p2/z/y"])
+        #expect(entries.map(\.note) == [nil, "Ya no existe", "Proyecto no añadido", "Sin permiso"])
+        #expect(entries[0].instance?.name == "web")
+        #expect(entries[2].name == "x")
+    }
+
+    @Test func testRemoveFavoriteKeys() async {
+        let (model, url) = makeModel(FakeRunner(), favorites: ["p9/z/x", "p1/z/a"])
+        model.removeFavorites(keys: ["p9/z/x"])
+        #expect(model.favorites == ["p1/z/a"])
+        #expect(Config.load(from: url).favorites == ["p1/z/a"])
+    }
+
+    @Test func testReloadOfRemovedProjectIsDropped() async {
+        let runner = FakeRunner()
+        let (model, _) = makeModel(runner)
+        let box = Box<AppModel?>(model)
+        runner.hook = { argv in
+            if argv.contains("instances") { await MainActor.run { box.value?.removeProject("p1") } }
+        }
+        await model.reload(project: "p1")
+        #expect(model.projectStates["p1"] == nil)
     }
 
     @Test func testReloadAllLoadsFavoriteProjects() async {

@@ -90,17 +90,17 @@ struct SidebarView: View {
         if !model.favorites.isEmpty && (!searching || !shown.isEmpty) {
             Section {
                 if isExpanded(id) {
-                    ForEach(shown) { inst in
-                        VMRow(instance: inst, busy: model.busyInstances.contains(inst.key), showProject: true)
-                            .tag(Self.favoriteTagPrefix + inst.key)
-                    }
-                    if !searching && model.missingFavoritesCount > 0 {
-                        Text(model.missingFavoritesCount == 1
-                             ? "1 favorita aún sin cargar"
-                             : "\(model.missingFavoritesCount) favoritas aún sin cargar")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .selectionDisabled()
+                    ForEach(shown) { entry in
+                        if let inst = entry.instance {
+                            VMRow(instance: inst, busy: model.busyInstances.contains(inst.key), showProject: true)
+                                .tag(Self.favoriteTagPrefix + inst.key)
+                        } else {
+                            MissingFavoriteRow(entry: entry)
+                                .selectionDisabled()
+                                .contextMenu {
+                                    Button("Quitar de favoritos") { model.removeFavorites(keys: [entry.key]) }
+                                }
+                        }
                     }
                 }
             } header: {
@@ -150,7 +150,8 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if searching && model.filteredGroups.isEmpty && !model.groups.isEmpty {
+        if searching && model.filteredGroups.isEmpty && model.filteredFavorites.isEmpty
+            && !(model.groups.isEmpty && model.favorites.isEmpty) {
             ContentUnavailableView.search(text: model.searchText)
         } else if model.groups.isEmpty && !searching {
             ContentUnavailableView {
@@ -262,5 +263,28 @@ struct SidebarView: View {
 
     private var confirmationBinding: Binding<Bool> {
         Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })
+    }
+}
+
+/// Favorita que no se puede mostrar como VM: su nombre, proyecto y el motivo.
+private struct MissingFavoriteRow: View {
+    let entry: FavoriteEntry
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: entry.note == "Cargando…" ? "hourglass" : "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.name).lineLimit(1)
+                Text([entry.project, entry.note].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .opacity(0.6)
+        .help(entry.note.map { "\(entry.key)\n\($0)\nClic derecho para quitarla de favoritos." } ?? entry.key)
     }
 }

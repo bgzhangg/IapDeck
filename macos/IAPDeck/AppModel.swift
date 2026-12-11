@@ -16,6 +16,16 @@ public struct ProjectState: Identifiable, Equatable {
     public init(id: String) { self.id = id }
 }
 
+/// Una VM favorita: cargada (`instance`) o, si no, el motivo (`note`).
+public struct FavoriteEntry: Identifiable, Equatable {
+    public let key: String
+    public let instance: Instance?
+    public let note: String?
+    public var id: String { key }
+    public var name: String { instance?.name ?? key.split(separator: "/").last.map(String.init) ?? key }
+    public var project: String { key.split(separator: "/").first.map(String.init) ?? "" }
+}
+
 /// Petición de usuario/contraseña RDP para una VM Windows.
 public struct CredentialsRequest: Identifiable, Equatable {
     public let instance: Instance
@@ -206,6 +216,8 @@ public final class AppModel {
 
     public func reload(project: String) async {
         let generation = cacheGeneration
+        // Solo proyectos de la barra lateral (uno quitado no debe volver a aparecer).
+        guard isAdded(project) else { return }
         var state = projectStates[project] ?? ProjectState(id: project)
         // Ya hay una carga en curso de este proyecto: no se lanza otra.
         guard !state.isLoading else { return }
@@ -217,7 +229,7 @@ public final class AppModel {
         state.isLoading = true
         projectStates[project] = state
         let result = await runner(gcloud.argv(Commands.listInstances(project: project)), gcloud.environment)
-        guard generation == cacheGeneration else { return }
+        guard generation == cacheGeneration, isAdded(project) else { return }
         var s = projectStates[project] ?? ProjectState(id: project)
         s.isLoading = false
         if result.status == 0 {
@@ -269,13 +281,39 @@ public final class AppModel {
         favorites.compactMap(instance(forKey:))
     }
 
-    /// Favoritas que aún no se han cargado (proyecto sin cargar, con error o VM borrada).
-    public var missingFavoritesCount: Int {
-        favorites.count - favoriteInstances.count
+    /// Todas las favoritas, con el motivo de las que no se pueden mostrar.
+    public var favoriteEntries: [FavoriteEntry] {
+        favorites.map { key in
+            if let inst = instance(forKey: key) { return FavoriteEntry(key: key, instance: inst, note: nil) }
+            let project = Self.project(ofKey: key) ?? ""
+            let note: String
+            if !isAdded(project) {
+                note = "Proyecto no añadido"
+            } else if let error = projectStates[project]?.error {
+                note = error
+            } else if projectStates[project]?.loaded == true {
+                note = "Ya no existe"
+            } else {
+                note = "Cargando…"
+            }
+            return FavoriteEntry(key: key, instance: nil, note: note)
+        }
     }
 
-    public var filteredFavorites: [Instance] {
-        filterInstances(favoriteInstances, query: searchText)
+    public var filteredFavorites: [FavoriteEntry] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return favoriteEntries }
+        return favoriteEntries.filter { entry in
+            if let inst = entry.instance { return !filterInstances([inst], query: q).isEmpty }
+            return entry.key.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+
+    /// Quita favoritas por su clave (para las que no tienen fila de VM).
+    public func removeFavorites(keys: [String]) {
+        for key in keys { config.setFavorite(key, false) }
+        favorites = config.favorites
+        saveConfig()
     }
 
     public func isGroupCollapsed(_ id: String) -> Bool { collapsedGroups.contains(id) }

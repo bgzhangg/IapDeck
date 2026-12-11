@@ -129,7 +129,7 @@ organizaciones**: ver todos los proyectos y organizaciones es para el momento de
 - **Favoritos** (clave `favorites` de Linux, claves «proyecto/zona/vm»): sección arriba de
   todo; sus proyectos se cargan al abrir aunque estén plegados.
 - Las organizaciones (y Favoritos) se pliegan con un clic en la cabecera, con la flecha siempre
-  visible; se recuerda en `macos.collapsed_groups`. ⌥⌘← / ⌥⌘→ pliegan o despliegan todas.
+  visible; se recuerda en `macos.collapsed_groups`. ⌃⌘← / ⌃⌘→ pliegan o despliegan todas.
 
 ## Lo que queda al constructor
 

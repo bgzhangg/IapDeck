@@ -1,0 +1,60 @@
+import AppKit
+import SwiftUI
+import Testing
+import IAPDeckCore
+@testable import IAPDeckKit
+
+private final class NoOpener: RdpOpener { func open(_ url: URL) -> Bool { false } }
+
+/// Una pestaña no debe hacer crecer el tamaño mínimo de la ventana: si supera la pantalla,
+/// macOS deja la ventana entera en blanco (pasaba al abrir una sesión RDP).
+@MainActor @Suite struct WindowLayoutTests {
+    private func minimumSize(with kind: SessionKind?) -> CGSize {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("layout-\(UUID())/config.json")
+        let cfg = Config.load(from: url)
+        cfg.addProject("p1")
+        let model = AppModel(config: cfg, gcloud: GcloudEnvironment(gcloudPath: "/usr/bin/true", environment: [:]),
+                             runner: { _, _ in ProcessResult(status: 0, stdout: "[]", stderr: "") },
+                             sessionFactory: { inst, kind in
+            let s = Session(instance: inst, kind: kind)
+            if kind == .rdp {
+                s.rdp = RdpSession(instance: inst, config: cfg, environment: [:], tunnelCommand: { _ in ["/usr/bin/true"] },
+                                   keychain: Keychain(service: "io.github.bgzhangg.IapDeck.tests"),
+                                   clipboard: PasswordClipboard(pasteboard: NSPasteboard(name: .init("layout-tests")), clearAfter: 30),
+                                   opener: NoOpener(),
+                                   rdpDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+            }
+            return s
+        })
+        if let kind {
+            let inst = Instance(project: "p1", zone: "z", name: "win", status: "RUNNING", os: kind == .rdp ? .windows : .linux)
+            let session = model.sessionFactory!(inst, kind)
+            model.sessions.append(session)
+            model.selectedSessionID = session.id
+        }
+        let host = NSHostingView(rootView: ContentView(model: model))
+        host.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize
+    }
+
+    @Test func testRdpTabKeepsWindowMinimumSize() {
+        let empty = minimumSize(with: nil)
+        #expect(minimumSize(with: .ssh).height == empty.height)
+        let rdp = minimumSize(with: .rdp)
+        #expect(rdp.height == empty.height)
+        #expect(rdp.width == empty.width)
+    }
+
+    /// La hoja de credenciales debe medir lo mismo aunque macOS le proponga un ancho mínimo.
+    @Test func testCredentialsSheetHasCompactHeight() {
+        let cfg = Config.load(from: FileManager.default.temporaryDirectory.appendingPathComponent("layout-\(UUID())/config.json"))
+        let inst = Instance(project: "p1", zone: "z", name: "win", status: "RUNNING", os: .windows)
+        let sheet = NSHostingController(rootView: CredentialsSheet(model: AppModel(config: cfg, gcloud: nil),
+                                                                  request: CredentialsRequest(instance: inst, connectAfter: true)))
+        let compact = sheet.sizeThatFits(in: .zero)
+        let roomy = sheet.sizeThatFits(in: CGSize(width: 2000, height: 2000))
+        #expect(compact.height == roomy.height)
+        #expect(compact.height < 400)
+    }
+}

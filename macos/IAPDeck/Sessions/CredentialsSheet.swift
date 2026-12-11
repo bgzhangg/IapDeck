@@ -53,6 +53,7 @@ struct CredentialsSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
+        .frame(width: 420, alignment: .leading)
         .padding(20)
         .onAppear {
             let user = model.config.rdpUser(request.instance.key)

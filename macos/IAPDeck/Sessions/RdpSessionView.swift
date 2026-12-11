@@ -45,7 +45,6 @@ struct RdpSessionView: View {
             Text("Windows App no avisa cuando cierras su ventana: el túnel sigue abierto hasta que pulses Desconectar o cierres esta pestaña.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

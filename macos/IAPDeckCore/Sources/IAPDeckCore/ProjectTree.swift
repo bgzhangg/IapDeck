@@ -112,7 +112,7 @@ public struct FilteredGroup: Equatable, Sendable {
 public func filterGroups(_ groups: [ProjectGroup], instances: [String: [Instance]],
                          query: String) -> [FilteredGroup] {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    func has(_ s: String) -> Bool { s.lowercased().contains(q) }
+    func has(_ s: String) -> Bool { s.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     return groups.compactMap { group in
         let all = group.projects.map { FilteredProject(project: $0, instances: instances[$0.id], vmMatch: false) }
         if q.isEmpty || has(group.title) { return FilteredGroup(group: group, projects: all) }

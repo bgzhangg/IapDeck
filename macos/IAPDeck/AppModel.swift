@@ -34,6 +34,8 @@ public final class AppModel {
     public var groups: [ProjectGroup] = []
     public var isLoadingTree = false
     public var treeError: String?
+    /// `projects list` ha funcionado al menos una vez con la cuenta actual.
+    public var treeLoaded = false
     /// VMs ya cargadas, por proyecto.
     public var projectStates: [String: ProjectState] = [:]
     /// Proyectos desplegados en la barra lateral (se guardan en la config).
@@ -71,6 +73,8 @@ public final class AppModel {
     @ObservationIgnored private var folderOrganizations: [String: String] = [:]
     /// Cambia al cambiar de cuenta: las cargas en curso de la cuenta anterior se descartan.
     @ObservationIgnored private var cacheGeneration = 0
+    @ObservationIgnored private var treeLoadID = 0
+    @ObservationIgnored private var loginAccount: String?
 
     public init(config: Config,
                 gcloud: GcloudEnvironment?,
@@ -118,24 +122,23 @@ public final class AppModel {
             treeError = "No se encontró gcloud."
             return
         }
+        let generation = cacheGeneration
+        treeLoadID += 1
+        let loadID = treeLoadID
         isLoadingTree = true
-        defer { isLoadingTree = false }
+        defer { if loadID == treeLoadID { isLoadingTree = false } }
         let runner = self.runner
         async let projectsResult = runner(gcloud.argv(Commands.listProjects()), gcloud.environment)
         async let orgsResult = runner(gcloud.argv(Commands.listOrganizations()), gcloud.environment)
         let (pr, or) = await (projectsResult, orgsResult)
+        // Si entretanto cambió la cuenta, este resultado ya no vale.
+        guard generation == cacheGeneration else { return }
 
         var cloud: [CloudProject] = []
-        if pr.status == 0 {
-            do {
-                cloud = try parseProjects(json: Data(pr.stdout.utf8))
-                treeError = nil
-            } catch {
-                treeError = "gcloud devolvió una respuesta que no se entiende."
-            }
-        } else {
-            let message = report(pr)
-            treeError = Self.isAuthError(pr) ? nil : message
+        var parsed = false
+        if pr.status == 0, let list = try? parseProjects(json: Data(pr.stdout.utf8)) {
+            cloud = list
+            parsed = true
         }
         // Sin permiso para listar organizaciones se agrupa igual, por su ID.
         let orgs = or.status == 0 ? ((try? parseOrganizations(json: Data(or.stdout.utf8))) ?? []) : []
@@ -144,6 +147,18 @@ public final class AppModel {
             let r = await runner(gcloud.argv(Commands.describeFolder(id)), gcloud.environment)
             guard r.status == 0 else { return nil }
             return try? parseFolderParent(json: Data(r.stdout.utf8))
+        }
+        guard generation == cacheGeneration else { return }
+
+        if parsed {
+            treeError = nil
+            treeLoaded = true
+            authProblem = nil
+        } else if pr.status == 0 {
+            treeError = "gcloud devolvió una respuesta que no se entiende."
+        } else {
+            let message = report(pr)
+            treeError = Self.isAuthError(pr) ? nil : message
         }
         cloudProjects = cloud
         organizations = orgs
@@ -159,10 +174,22 @@ public final class AppModel {
 
     /// Despliega o pliega un proyecto; al desplegarlo por primera vez carga sus VMs.
     public func setExpanded(_ project: String, _ expanded: Bool) async {
+        markExpanded(project, expanded)
+        if expanded { await loadIfNeeded(project) }
+    }
+
+    /// Solo cambia y guarda el estado desplegado (sin cargar nada).
+    public func markExpanded(_ project: String, _ expanded: Bool) {
+        guard expandedProjects.contains(project) != expanded else { return }
         if expanded { expandedProjects.insert(project) } else { expandedProjects.remove(project) }
         config.expandedProjects = expandedProjects.sorted()
         saveConfig()
-        if expanded, projectStates[project] == nil {
+    }
+
+    /// Carga las VMs si nunca se cargaron bien (y no se están cargando ya).
+    public func loadIfNeeded(_ project: String) async {
+        let state = projectStates[project]
+        if state == nil || !(state!.loaded || state!.isLoading) {
             await reload(project: project)
         }
     }
@@ -170,6 +197,8 @@ public final class AppModel {
     public func reload(project: String) async {
         let generation = cacheGeneration
         var state = projectStates[project] ?? ProjectState(id: project)
+        // Ya hay una carga en curso de este proyecto: no se lanza otra.
+        guard !state.isLoading else { return }
         guard let gcloud else {
             state.error = "No se encontró gcloud."
             projectStates[project] = state
@@ -258,18 +287,29 @@ public final class AppModel {
             alertMessage = "No se pudo cambiar a la cuenta \(newAccount): \(Self.readableError(r))"
             return
         }
-        cacheGeneration += 1
-        projectStates = [:]
+        invalidateCache()
         authProblem = nil
         await reloadAll()
+    }
+
+    /// Olvida lo cargado con la cuenta anterior; las cargas en curso se descartan.
+    func invalidateCache() {
+        cacheGeneration += 1
+        projectStates = [:]
+        treeLoaded = false
     }
 
     /// Abre (o selecciona) la pestaña con `gcloud auth login [cuenta]`.
     public func openLogin(account: String?) {
         if let existing = sessions.first(where: { $0.kind == .login }) {
-            selectedSessionID = existing.id
-            return
+            if loginAccount == account, existing.ssh?.ended != true {
+                selectedSessionID = existing.id
+                return
+            }
+            // Otra cuenta, o el intento anterior ya terminó: pestaña nueva.
+            closeSession(existing.id)
         }
+        loginAccount = account
         let session = (loginFactory ?? makeLoginSession)(account)
         sessions.append(session)
         selectedSessionID = session.id
@@ -293,6 +333,8 @@ public final class AppModel {
     public func loginEnded(_ id: UUID, code: Int32?) async {
         guard code == 0, sessions.contains(where: { $0.id == id }) else { return }
         closeSession(id)
+        // `gcloud auth login` deja activa la cuenta con la que se entró, que puede ser otra.
+        invalidateCache()
         authProblem = nil
         await reloadAll()
     }
@@ -495,7 +537,7 @@ public final class AppModel {
 
     /// Mensaje legible; si el error es de sesión, muestra además el aviso con «Iniciar sesión».
     func report(_ result: ProcessResult) -> String {
-        if Self.isAuthError(result) {
+        if Self.isAuthError(result), authProblem != Self.noAccountMessage {
             authProblem = "La sesión de gcloud\(account.map { " de \($0)" } ?? "") ha caducado."
         }
         return Self.readableError(result)

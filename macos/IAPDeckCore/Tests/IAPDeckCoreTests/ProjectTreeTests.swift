@@ -116,6 +116,13 @@ private func vm(_ project: String, _ name: String, ip: String? = nil, zone: Stri
         #expect(filterGroups(sample, instances: loaded, query: "etl").first?.projects.first?.instances?.map(\.name) == ["etl"])
     }
 
+    @Test func testFilterIgnoresAccents() {
+        let groups = buildProjectGroups(projects: [proj("p", "Facturación", org("9"))], organizations: [],
+                                        folderOrganizations: [:], manual: [])
+        #expect(filterGroups(groups, instances: [:], query: "organizacion").map(\.group.id) == ["org:9"])
+        #expect(filterGroups(groups, instances: [:], query: "FACTURACION").flatMap(\.projects).map(\.project.id) == ["p"])
+    }
+
     @Test func testFilterIgnoresUnloadedProjectsForVMs() {
         #expect(filterGroups(sample, instances: [:], query: "db-01").isEmpty)
     }

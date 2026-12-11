@@ -77,7 +77,7 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var treeStatus: some View {
-        if model.isLoadingTree && model.groups.isEmpty {
+        if model.isLoadingTree {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text("Cargando proyectos…").foregroundStyle(.secondary)
@@ -99,7 +99,7 @@ struct SidebarView: View {
     private var emptyState: some View {
         if searching && model.filteredGroups.isEmpty && !model.groups.isEmpty {
             ContentUnavailableView.search(text: model.searchText)
-        } else if model.groups.isEmpty && !model.isLoadingTree && model.gcloud != nil {
+        } else if model.groups.isEmpty && model.treeLoaded && !model.isLoadingTree {
             ContentUnavailableView {
                 Label("Sin proyectos", systemImage: "cloud")
             } description: {
@@ -190,14 +190,22 @@ struct SidebarView: View {
 
     private func groupBinding(_ id: String) -> Binding<Bool> {
         Binding(get: { searching || !collapsedGroups.contains(id) },
-                set: { if $0 { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) } })
+                set: { open in
+                    guard !searching else { return }
+                    if open { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) }
+                })
     }
 
     /// Mientras se busca, los proyectos con VMs coincidentes se ven abiertos.
     private func projectBinding(_ fp: FilteredProject) -> Binding<Bool> {
         let id = fp.project.id
         return Binding(get: { (searching && fp.vmMatch) || model.expandedProjects.contains(id) },
-                       set: { open in Task { await model.setExpanded(id, open) } })
+                       set: { open in
+                           // Abierto a la fuerza por la búsqueda: no se toca lo guardado.
+                           guard !(searching && fp.vmMatch) else { return }
+                           model.markExpanded(id, open)
+                           if open { Task { await model.loadIfNeeded(id) } }
+                       })
     }
 
     private var confirmationBinding: Binding<Bool> {

@@ -20,13 +20,16 @@ final class FakeRunner: @unchecked Sendable {
     init(statuses: [String] = ["RUNNING"]) { self.statuses = statuses }
 
     var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return _calls }
+    /// Se ejecuta antes de responder (para simular algo que pasa durante la llamada).
+    var hook: (@Sendable ([String]) async -> Void)?
 
     func calls(_ prefix: String) -> [[String]] {
         calls.filter { $0.dropFirst().joined(separator: " ").hasPrefix(prefix) }
     }
 
     func run(_ argv: [String], _ env: [String: String]) async -> ProcessResult {
-        lock.withLock { respond(argv) }
+        await hook?(argv)
+        return lock.withLock { respond(argv) }
     }
 
     private func respond(_ argv: [String]) -> ProcessResult {
@@ -189,6 +192,51 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         #expect(model.treeError == "Network is unreachable")
         #expect(model.authProblem == nil)
         #expect(model.groups.map(\.id) == ["manual"])
+    }
+
+    @Test func testOldTreeLoadIsDroppedAfterAccountChange() async {
+        let runner = FakeRunner()
+        runner.responses["projects list"] = ProcessResult(status: 1, stdout: "", stderr: "ERROR: Reauthentication failed.")
+        let (model, _) = makeModel(runner)
+        let box = Box<AppModel?>(model)
+        runner.hook = { argv in
+            if argv.contains("projects") { await MainActor.run { box.value?.invalidateCache() } }
+        }
+        await model.reloadTree()
+        #expect(model.authProblem == nil)
+        #expect(model.treeError == nil)
+        #expect(!model.isLoadingTree)
+    }
+
+    @Test func testSuccessfulTreeLoadClearsExpiredBanner() async {
+        let (model, _) = makeModel(FakeRunner())
+        model.authProblem = "La sesión de gcloud ha caducado."
+        await model.reloadTree()
+        #expect(model.authProblem == nil)
+        #expect(model.treeLoaded)
+    }
+
+    @Test func testNoAccountBannerIsNotReplacedByExpired() async {
+        let runner = FakeRunner()
+        runner.responses["auth list"] = ProcessResult(status: 0, stdout: "[]", stderr: "")
+        runner.responses["projects list"] = ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.projects.list) You do not currently have an active account selected.")
+        let (model, _) = makeModel(runner)
+        await model.reloadAll()
+        #expect(model.authProblem == "No hay ninguna cuenta activa en gcloud.")
+        #expect(!model.treeLoaded)
+    }
+
+    @Test func testExpandRetriesFailedLoad() async {
+        let runner = FakeRunner()
+        runner.listResult = ProcessResult(status: 1, stdout: "", stderr: "ERROR: boom")
+        let (model, _) = makeModel(runner)
+        await model.setExpanded("p1", true)
+        #expect(model.projectStates["p1"]?.error == "boom")
+        await model.setExpanded("p1", false)
+        runner.listResult = ProcessResult(status: 0, stdout: "[]", stderr: "")
+        await model.setExpanded("p1", true)
+        #expect(model.projectStates["p1"]?.loaded == true)
+        #expect(model.projectStates["p1"]?.error == nil)
     }
 
     @Test func testExpandLoadsOnceAndPersists() async {
@@ -397,12 +445,30 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
     @Test func testOpenLoginOnlyOnce() {
         let (model, _, asked) = loginModel()
         model.openLogin(account: "ana@a.com")
-        model.openLogin(account: nil)
+        model.openLogin(account: "ana@a.com")
         #expect(model.sessions.count == 1)
         #expect(model.sessions[0].kind == .login)
         #expect(model.sessions[0].title == "Inicio de sesión")
         #expect(model.selectedSessionID == model.sessions[0].id)
         #expect(asked.value == ["ana@a.com"])
+    }
+
+    @Test func testOpenLoginForOtherAccountReplacesTab() {
+        let (model, _, asked) = loginModel()
+        model.openLogin(account: "ana@a.com")
+        model.openLogin(account: nil)
+        #expect(model.sessions.count == 1)
+        #expect(asked.value == ["ana@a.com", nil])
+        #expect(model.selectedSessionID == model.sessions[0].id)
+    }
+
+    @Test func testLoginSuccessResetsProjectCache() async {
+        let (model, _, _) = loginModel()
+        await model.reload(project: "p1")
+        #expect(model.projectStates["p1"] != nil)
+        model.openLogin(account: nil)
+        await model.loginEnded(model.sessions[0].id, code: 0)
+        #expect(model.projectStates["p1"] == nil)
     }
 
     @Test func testLoginSuccessClosesTabAndClearsBanner() async {

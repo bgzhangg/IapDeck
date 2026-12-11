@@ -6,6 +6,7 @@ import SwiftUI
 /// cambiar de pestaña no corta la conexión.
 struct SshSessionView: View {
     let session: SshSession
+    var retryTitle = "Reconectar"
 
     var body: some View {
         TerminalHost(terminal: session.terminalView)
@@ -23,7 +24,7 @@ struct SshSessionView: View {
             if let code = session.exitCode, code != 0 {
                 Text("Código de salida \(code)").font(.caption).foregroundStyle(.secondary)
             }
-            Button("Reconectar") { session.reconnect() }
+            Button(retryTitle) { session.reconnect() }
                 .keyboardShortcut(.defaultAction)
         }
         .padding(20)

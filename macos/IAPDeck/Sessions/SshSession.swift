@@ -4,11 +4,12 @@ import IAPDeckCore
 import Observation
 import SwiftTerm
 
-/// Sesión SSH: `gcloud compute ssh --tunnel-through-iap` dentro de una terminal SwiftTerm.
+/// Terminal SwiftTerm con un comando de gcloud: `gcloud compute ssh --tunnel-through-iap`
+/// o `gcloud auth login`.
 @MainActor
 @Observable
 public final class SshSession {
-    public let instance: Instance
+    public let command: [String]
     /// La sesión terminó (el usuario hizo `exit` o se cayó la conexión).
     public private(set) var ended = false
     public private(set) var exitCode: Int32?
@@ -20,9 +21,15 @@ public final class SshSession {
     @ObservationIgnored public private(set) var terminalView: LocalProcessTerminalView
     @ObservationIgnored private let delegate = TerminalDelegate()
     @ObservationIgnored private var closed = false
+    /// Se llama cuando el proceso termina por sí solo (no al cerrar la pestaña).
+    @ObservationIgnored public var onExit: ((Int32?) -> Void)?
 
-    public init(instance: Instance, gcloud: GcloudEnvironment, fontSize: Int) {
-        self.instance = instance
+    public convenience init(instance: Instance, gcloud: GcloudEnvironment, fontSize: Int) {
+        self.init(command: gcloud.argv(Commands.ssh(instance)), gcloud: gcloud, fontSize: fontSize)
+    }
+
+    public init(command: [String], gcloud: GcloudEnvironment, fontSize: Int) {
+        self.command = command
         self.gcloud = gcloud
         self.fontSize = fontSize
         self.terminalView = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
@@ -42,7 +49,7 @@ public final class SshSession {
 
     public func start() {
         configure(terminalView)
-        let argv = gcloud.argv(Commands.ssh(instance))
+        let argv = command
         terminalView.startProcess(executable: argv[0],
                                   args: Array(argv.dropFirst()),
                                   environment: Self.terminalEnvironment(gcloud.environment),
@@ -84,6 +91,7 @@ public final class SshSession {
         guard source === terminalView, !closed else { return }
         ended = true
         exitCode = code
+        onExit?(code)
     }
 
     /// SIGTERM al grupo del proceso (forkpty lo hace líder de sesión) y SIGKILL a los 3 s si sigue vivo.

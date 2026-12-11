@@ -17,7 +17,7 @@ struct GcloudMissingView: View {
                     .textSelection(.enabled)
                     .padding(8)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                Text("Después, en la Terminal: `gcloud auth login`.")
+                Text("Después podrás iniciar sesión en Google Cloud desde IAP Deck.")
                 Divider()
                 Text("Si ya está instalado en otro sitio, indica la ruta:")
                 HStack {

@@ -59,6 +59,8 @@ public final class AppModel {
     @ObservationIgnored lazy var rdpOpener: RdpOpener = WindowsAppOpener()
     @ObservationIgnored let runner: ProcessRunnerFunction
     @ObservationIgnored var sessionFactory: ((Instance, SessionKind) -> Session)?
+    /// Crea la pestaña de inicio de sesión (se sustituye en los tests).
+    @ObservationIgnored var loginFactory: ((String?) -> Session)?
     @ObservationIgnored var locator: @Sendable (String?) -> GcloudEnvironment? = {
         GcloudLocator.resolve(preferredPath: $0)
     }
@@ -233,7 +235,67 @@ public final class AppModel {
 
     // MARK: Cuentas de gcloud
 
-    public func refreshAccounts() async {}
+    static let noAccountMessage = "No hay ninguna cuenta activa en gcloud."
+
+    public func refreshAccounts() async {
+        guard let gcloud else { return }
+        let r = await runner(gcloud.argv(Commands.listAccounts()), gcloud.environment)
+        guard r.status == 0, let parsed = try? parseAccounts(json: Data(r.stdout.utf8)) else { return }
+        accounts = parsed.accounts
+        account = parsed.active
+        if parsed.active == nil {
+            authProblem = Self.noAccountMessage
+        } else if authProblem == Self.noAccountMessage {
+            authProblem = nil
+        }
+    }
+
+    /// Cambia la cuenta activa de gcloud y recarga todo con ella.
+    public func switchAccount(_ newAccount: String) async {
+        guard let gcloud, newAccount != account else { return }
+        let r = await runner(gcloud.argv(Commands.setAccount(newAccount)), gcloud.environment)
+        guard r.status == 0 else {
+            alertMessage = "No se pudo cambiar a la cuenta \(newAccount): \(Self.readableError(r))"
+            return
+        }
+        cacheGeneration += 1
+        projectStates = [:]
+        authProblem = nil
+        await reloadAll()
+    }
+
+    /// Abre (o selecciona) la pestaña con `gcloud auth login [cuenta]`.
+    public func openLogin(account: String?) {
+        if let existing = sessions.first(where: { $0.kind == .login }) {
+            selectedSessionID = existing.id
+            return
+        }
+        let session = (loginFactory ?? makeLoginSession)(account)
+        sessions.append(session)
+        selectedSessionID = session.id
+    }
+
+    func makeLoginSession(_ account: String?) -> Session {
+        let session = Session(instance: nil, kind: .login, title: "Inicio de sesión")
+        guard let gcloud else { return session }
+        let terminal = SshSession(command: gcloud.argv(Commands.login(account: account)), gcloud: gcloud,
+                                  fontSize: config.terminalFontSize)
+        let id = session.id
+        terminal.onExit = { [weak self] code in
+            Task { await self?.loginEnded(id, code: code) }
+        }
+        session.ssh = terminal
+        terminal.start()
+        return session
+    }
+
+    /// Fin de `gcloud auth login`: si fue bien, cierra la pestaña y recarga con la sesión nueva.
+    public func loginEnded(_ id: UUID, code: Int32?) async {
+        guard code == 0, sessions.contains(where: { $0.id == id }) else { return }
+        closeSession(id)
+        authProblem = nil
+        await reloadAll()
+    }
 
     // MARK: Encender / apagar / reiniciar
 
@@ -283,7 +345,7 @@ public final class AppModel {
             return
         }
         if inst.isWindows {
-            if let existing = sessions.first(where: { $0.kind == .rdp && $0.instance.key == inst.key }) {
+            if let existing = sessions.first(where: { $0.kind == .rdp && $0.instance?.key == inst.key }) {
                 selectedSessionID = existing.id
                 return
             }
@@ -329,6 +391,8 @@ public final class AppModel {
                 rdpDirectory: RdpSession.defaultDirectory())
             session.rdp = rdp
             Task { await rdp.connect() }
+        case .login:
+            break
         }
         return session
     }

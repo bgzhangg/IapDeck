@@ -54,7 +54,7 @@ private struct SessionTab: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 6, height: 6)
-            Image(systemName: session.kind == .ssh ? "apple.terminal" : "pc")
+            Image(systemName: session.kind.symbol)
                 .foregroundStyle(.secondary)
             Text(session.title).lineLimit(1)
             Button(action: close) {
@@ -78,7 +78,7 @@ private struct SessionTab: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hovering = $0 }
-        .help("\(session.instance.project) / \(session.instance.zone)")
+        .help(session.instance.map { "\($0.project) / \($0.zone)" } ?? session.title)
     }
 
     private var statusColor: Color {
@@ -105,13 +105,23 @@ struct SessionContentView: View {
 
     var body: some View {
         if let ssh = session.ssh {
-            SshSessionView(session: ssh)
+            SshSessionView(session: ssh, retryTitle: session.kind == .login ? "Reintentar" : "Reconectar")
         } else if let rdp = session.rdp {
             RdpSessionView(session: rdp) {
-                model.pendingCredentials = CredentialsRequest(instance: session.instance, connectAfter: false)
+                model.pendingCredentials = CredentialsRequest(instance: rdp.instance, connectAfter: false)
             }
         } else {
-            ContentUnavailableView(session.title, systemImage: session.kind == .ssh ? "apple.terminal" : "pc")
+            ContentUnavailableView(session.title, systemImage: session.kind.symbol)
+        }
+    }
+}
+
+extension SessionKind {
+    var symbol: String {
+        switch self {
+        case .ssh: return "apple.terminal"
+        case .rdp: return "pc"
+        case .login: return "person.badge.key"
         }
     }
 }

@@ -55,6 +55,11 @@ private func instancesJSON(_ items: [(String, String, Bool)]) -> String {
     return String(decoding: try! JSONSerialization.data(withJSONObject: arr), as: UTF8.self)
 }
 
+final class Box<T> {
+    var value: T
+    init(_ value: T) { self.value = value }
+}
+
 @MainActor
 private func makeModel(_ runner: FakeRunner, projects: [String] = ["p1"],
                        expanded: [String] = []) -> (AppModel, URL) {
@@ -320,6 +325,104 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         #expect(model.alertMessage == nil)
     }
 
+    @Test func testRefreshAccounts() async {
+        let runner = FakeRunner()
+        runner.responses["auth list"] = ProcessResult(status: 0, stdout: #"[{"account": "ana@a.com"}, {"account": "bea@b.com", "status": "ACTIVE"}]"#, stderr: "")
+        let (model, _) = makeModel(runner)
+        model.authProblem = "No hay ninguna cuenta activa en gcloud."
+        await model.refreshAccounts()
+        #expect(model.account == "bea@b.com")
+        #expect(model.accounts == ["ana@a.com", "bea@b.com"])
+        #expect(model.authProblem == nil)
+    }
+
+    @Test func testRefreshAccountsKeepsExpiredBanner() async {
+        let (model, _) = makeModel(FakeRunner())
+        model.authProblem = "La sesión de gcloud ha caducado."
+        await model.refreshAccounts()
+        #expect(model.authProblem == "La sesión de gcloud ha caducado.")
+    }
+
+    @Test func testNoActiveAccountSetsBanner() async {
+        let runner = FakeRunner()
+        runner.responses["auth list"] = ProcessResult(status: 0, stdout: #"[{"account": "ana@a.com"}]"#, stderr: "")
+        let (model, _) = makeModel(runner)
+        await model.refreshAccounts()
+        #expect(model.account == nil)
+        #expect(model.authProblem == "No hay ninguna cuenta activa en gcloud.")
+    }
+
+    @Test func testExpiredBannerNamesAccount() async {
+        let runner = FakeRunner()
+        runner.listResult = ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.compute.instances.list) Reauthentication failed.")
+        let (model, _) = makeModel(runner)
+        await model.refreshAccounts()
+        await model.reload(project: "p1")
+        #expect(model.authProblem == "La sesión de gcloud de ana@a.com ha caducado.")
+    }
+
+    @Test func testSwitchAccountClearsCacheAndReloads() async {
+        let runner = FakeRunner()
+        let (model, _) = makeModel(runner, expanded: ["p1"])
+        await model.reloadAll()
+        model.authProblem = "La sesión de gcloud ha caducado."
+        await model.switchAccount("bea@b.com")
+        #expect(runner.calls("config set account bea@b.com").count == 1)
+        #expect(runner.calls("projects list").count == 2)
+        #expect(runner.calls("compute instances list").count == 2)
+        #expect(model.projectStates["p1"]?.loaded == true)
+        #expect(model.authProblem == nil)
+    }
+
+    @Test func testSwitchAccountFailureAlerts() async {
+        let runner = FakeRunner()
+        runner.responses["config set account"] = ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.config.set) boom")
+        let (model, _) = makeModel(runner)
+        await model.switchAccount("bea@b.com")
+        #expect(model.alertMessage?.contains("boom") == true)
+        #expect(runner.calls("projects list").isEmpty)
+    }
+
+    private func loginModel() -> (AppModel, FakeRunner, Box<[String?]>) {
+        let runner = FakeRunner()
+        let (model, _) = makeModel(runner)
+        let asked = Box<[String?]>([])
+        model.loginFactory = { account in
+            asked.value.append(account)
+            return Session(instance: nil, kind: .login, title: "Inicio de sesión")
+        }
+        return (model, runner, asked)
+    }
+
+    @Test func testOpenLoginOnlyOnce() {
+        let (model, _, asked) = loginModel()
+        model.openLogin(account: "ana@a.com")
+        model.openLogin(account: nil)
+        #expect(model.sessions.count == 1)
+        #expect(model.sessions[0].kind == .login)
+        #expect(model.sessions[0].title == "Inicio de sesión")
+        #expect(model.selectedSessionID == model.sessions[0].id)
+        #expect(asked.value == ["ana@a.com"])
+    }
+
+    @Test func testLoginSuccessClosesTabAndClearsBanner() async {
+        let (model, runner, _) = loginModel()
+        model.authProblem = "La sesión de gcloud ha caducado."
+        model.openLogin(account: nil)
+        await model.loginEnded(model.sessions[0].id, code: 0)
+        #expect(model.sessions.isEmpty)
+        #expect(model.authProblem == nil)
+        #expect(runner.calls("projects list").count == 1)
+    }
+
+    @Test func testLoginFailureKeepsTab() async {
+        let (model, runner, _) = loginModel()
+        model.openLogin(account: nil)
+        await model.loginEnded(model.sessions[0].id, code: 1)
+        #expect(model.sessions.count == 1)
+        #expect(runner.calls("projects list").isEmpty)
+    }
+
     @Test func testStartAndConnect() async {
         let runner = FakeRunner(statuses: ["RUNNING"])
         runner.listResult = ProcessResult(status: 0, stdout: instancesJSON([("x", "RUNNING", false)]), stderr: "")
@@ -329,6 +432,6 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         await model.startAndConnect(stopped)
         #expect(model.pendingStart == nil)
         #expect(model.sessions.count == 1)
-        #expect(model.sessions[0].instance.isRunning)
+        #expect(model.sessions[0].instance?.isRunning == true)
     }
 }

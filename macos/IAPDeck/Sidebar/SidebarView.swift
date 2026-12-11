@@ -25,6 +25,9 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if model.gcloud != nil {
+                AccountHeader(model: model)
+            }
             searchField
             treeStatus
             List(selection: $selection) {

@@ -9,11 +9,21 @@ final class FakeRunner: @unchecked Sendable {
     private var _calls: [[String]] = []
     private var statuses: [String]
     var listResult = ProcessResult(status: 0, stdout: "[]", stderr: "")
+    /// Respuestas por subcomando («projects list», «resource-manager folders describe f1»…).
+    var responses: [String: ProcessResult] = [
+        "projects list": ProcessResult(status: 0, stdout: "[]", stderr: ""),
+        "organizations list": ProcessResult(status: 0, stdout: "[]", stderr: ""),
+        "auth list": ProcessResult(status: 0, stdout: #"[{"account": "ana@a.com", "status": "ACTIVE"}]"#, stderr: ""),
+    ]
     var actionResult = ProcessResult(status: 0, stdout: "", stderr: "")
 
     init(statuses: [String] = ["RUNNING"]) { self.statuses = statuses }
 
     var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return _calls }
+
+    func calls(_ prefix: String) -> [[String]] {
+        calls.filter { $0.dropFirst().joined(separator: " ").hasPrefix(prefix) }
+    }
 
     func run(_ argv: [String], _ env: [String: String]) async -> ProcessResult {
         lock.withLock { respond(argv) }
@@ -21,6 +31,10 @@ final class FakeRunner: @unchecked Sendable {
 
     private func respond(_ argv: [String]) -> ProcessResult {
         _calls.append(argv)
+        let line = argv.dropFirst().joined(separator: " ")
+        if let match = responses.keys.sorted(by: { $0.count > $1.count }).first(where: { line.hasPrefix($0) }) {
+            return responses[match]!
+        }
         if argv.contains("list") { return listResult }
         if argv.contains("describe") {
             let s = statuses.count > 1 ? statuses.removeFirst() : (statuses.first ?? "RUNNING")
@@ -42,11 +56,13 @@ private func instancesJSON(_ items: [(String, String, Bool)]) -> String {
 }
 
 @MainActor
-private func makeModel(_ runner: FakeRunner, projects: [String] = ["p1"]) -> (AppModel, URL) {
+private func makeModel(_ runner: FakeRunner, projects: [String] = ["p1"],
+                       expanded: [String] = []) -> (AppModel, URL) {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("iapdeck-app-\(UUID().uuidString)/config.json")
     let config = Config.load(from: url)
     projects.forEach(config.addProject)
+    config.expandedProjects = expanded
     let model = AppModel(config: config,
                          gcloud: GcloudEnvironment(gcloudPath: "/fake/gcloud", environment: ["A": "1"]),
                          runner: { await runner.run($0, $1) },
@@ -65,10 +81,11 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
         runner.listResult = ProcessResult(status: 0, stdout: instancesJSON([("b", "RUNNING", false), ("a", "TERMINATED", true)]), stderr: "")
         let (model, _) = makeModel(runner)
         await model.reload(project: "p1")
-        #expect(model.projects.map(\.id) == ["p1"])
-        #expect(model.projects[0].instances.map(\.name) == ["a", "b"])
-        #expect(model.projects[0].error == nil)
-        #expect(model.projects[0].isLoading == false)
+        let state = model.projectStates["p1"]
+        #expect(state?.instances.map(\.name) == ["a", "b"])
+        #expect(state?.loaded == true)
+        #expect(state?.error == nil)
+        #expect(state?.isLoading == false)
         #expect(runner.calls.first == ["/fake/gcloud", "compute", "instances", "list", "--project", "p1", "--format", "json"])
     }
 
@@ -78,8 +95,9 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
             stderr: "ERROR: (gcloud.compute.instances.list) Some requests did not succeed:\n - Required 'compute.instances.list' permission for 'projects/x'")
         let (model, _) = makeModel(runner)
         await model.reload(project: "p1")
-        #expect(model.projects[0].error == "Required 'compute.instances.list' permission for 'projects/x'")
-        #expect(model.projects[0].instances.isEmpty)
+        #expect(model.projectStates["p1"]?.error == "Required 'compute.instances.list' permission for 'projects/x'")
+        #expect(model.projectStates["p1"]?.instances.isEmpty == true)
+        #expect(model.authProblem == nil)
     }
 
     @Test func testAuthErrorSuggestsLogin() async {
@@ -88,32 +106,106 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
             stderr: "ERROR: (gcloud.compute.instances.list) There was a problem refreshing your current auth tokens: Reauthentication failed. cannot prompt during non-interactive execution.")
         let (model, _) = makeModel(runner)
         await model.reload(project: "p1")
-        #expect(model.projects[0].error?.contains("gcloud auth login") == true)
+        #expect(model.projectStates["p1"]?.error?.contains("Iniciar sesión") == true)
+        #expect(model.authProblem == "La sesión de gcloud ha caducado.")
     }
 
     @Test func testReloadWithoutGcloudShowsError() async {
         let (model, _) = makeModel(FakeRunner())
         model.gcloud = nil
         await model.reload(project: "p1")
-        #expect(model.projects[0].error != nil)
+        #expect(model.projectStates["p1"]?.error != nil)
     }
 
-    @Test func testFilterByNameIPZone() async {
+    @Test func testSearchFiltersLoadedVMs() async {
         let runner = FakeRunner()
         runner.listResult = ProcessResult(status: 0, stdout: instancesJSON([("web-01", "RUNNING", false), ("db", "RUNNING", false)]), stderr: "")
-        let (model, _) = makeModel(runner)
-        await model.reload(project: "p1")
-        let p = model.projects[0]
-        model.searchText = "WEB"
-        #expect(model.filtered(p).map(\.name) == ["web-01"])
+        let (model, _) = makeModel(runner, projects: ["p1", "p2"])
+        await model.reloadTree()
+        await model.setExpanded("p1", true)
+        func shown() -> [String] {
+            model.filteredGroups.flatMap(\.projects).map { "\($0.project.id):\(($0.instances ?? []).map(\.name).joined(separator: ","))" }
+        }
+        #expect(shown() == ["p1:db,web-01", "p2:"])
         model.searchText = "10.1.2.2"
-        #expect(model.filtered(p).map(\.name) == ["db"])
-        model.searchText = "europe-west1"
-        #expect(model.filtered(p).count == 2)
-        model.searchText = "  "
-        #expect(model.filtered(p).count == 2)
+        #expect(shown() == ["p1:db"])
+        model.searchText = "p2"
+        #expect(shown() == ["p2:"])
         model.searchText = "nada"
-        #expect(model.filtered(p).isEmpty)
+        #expect(model.filteredGroups.isEmpty)
+    }
+
+    @Test func testReloadTreeGroupsByOrganization() async {
+        let runner = FakeRunner()
+        runner.responses["projects list"] = ProcessResult(status: 0, stdout: """
+            [{"projectId": "p2", "name": "Beta", "parent": {"type": "folder", "id": "f1"}},
+             {"projectId": "p1", "name": "Alfa", "parent": {"type": "organization", "id": "1"}},
+             {"projectId": "p3", "name": "Gamma"}]
+            """, stderr: "")
+        runner.responses["organizations list"] = ProcessResult(status: 0, stdout: #"[{"name": "organizations/1", "displayName": "cliente-a.com"}]"#, stderr: "")
+        runner.responses["resource-manager folders describe f1"] = ProcessResult(status: 0, stdout: #"{"parent": "organizations/1"}"#, stderr: "")
+        let (model, _) = makeModel(runner, projects: [])
+        await model.reloadTree()
+        #expect(model.groups.map(\.title) == ["cliente-a.com", "Sin organización"])
+        #expect(model.groups[0].projects.map(\.id) == ["p1", "p2"])
+        #expect(model.treeError == nil)
+        #expect(!model.isLoadingTree)
+        #expect(runner.calls("resource-manager folders describe").count == 1)
+        #expect(runner.calls("compute instances list").isEmpty)
+    }
+
+    @Test func testReloadTreeWithoutOrgPermission() async {
+        let runner = FakeRunner()
+        runner.responses["projects list"] = ProcessResult(status: 0, stdout: #"[{"projectId": "p1", "parent": {"type": "organization", "id": "77"}}]"#, stderr: "")
+        runner.responses["organizations list"] = ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.organizations.list) PERMISSION_DENIED")
+        let (model, _) = makeModel(runner, projects: [])
+        await model.reloadTree()
+        #expect(model.groups.map(\.title) == ["Organización 77"])
+        #expect(model.treeError == nil)
+    }
+
+    @Test func testReloadTreeAuthErrorKeepsManualAndSetsBanner() async {
+        let runner = FakeRunner()
+        runner.responses["projects list"] = ProcessResult(status: 1, stdout: "",
+            stderr: "ERROR: (gcloud.projects.list) There was a problem refreshing your current auth tokens: Reauthentication failed.")
+        let (model, _) = makeModel(runner)
+        await model.reloadTree()
+        #expect(model.groups.map(\.id) == ["manual"])
+        #expect(model.groups[0].projects.map(\.id) == ["p1"])
+        #expect(model.authProblem != nil)
+        #expect(model.treeError == nil)
+    }
+
+    @Test func testReloadTreeOtherErrorIsShown() async {
+        let runner = FakeRunner()
+        runner.responses["projects list"] = ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.projects.list) Network is unreachable")
+        let (model, _) = makeModel(runner)
+        await model.reloadTree()
+        #expect(model.treeError == "Network is unreachable")
+        #expect(model.authProblem == nil)
+        #expect(model.groups.map(\.id) == ["manual"])
+    }
+
+    @Test func testExpandLoadsOnceAndPersists() async {
+        let runner = FakeRunner()
+        let (model, url) = makeModel(runner)
+        await model.setExpanded("p1", true)
+        #expect(model.expandedProjects == ["p1"])
+        #expect(model.projectStates["p1"]?.loaded == true)
+        await model.setExpanded("p1", false)
+        #expect(Config.load(from: url).expandedProjects == [])
+        await model.setExpanded("p1", true)
+        #expect(runner.calls("compute instances list").count == 1)
+        #expect(Config.load(from: url).expandedProjects == ["p1"])
+    }
+
+    @Test func testReloadAllReloadsExpandedOnly() async {
+        let runner = FakeRunner()
+        let (model, _) = makeModel(runner, projects: ["p1", "p2"], expanded: ["p2", "gone"])
+        #expect(model.expandedProjects == ["p2", "gone"])
+        await model.reloadAll()
+        #expect(runner.calls("projects list").count == 1)
+        #expect(runner.calls("compute instances list").map { $0[5] } == ["p2"])
     }
 
     @Test func testConnectStoppedVMAsksToStart() async {
@@ -180,10 +272,13 @@ private let windows = Instance(project: "p1", zone: "z", name: "win", status: "R
     @Test func testAddProjectPersists() async throws {
         let (model, url) = makeModel(FakeRunner(), projects: [])
         await model.addProject("  p9 ")
-        #expect(model.projects.map(\.id) == ["p9"])
+        #expect(model.groups.flatMap(\.projects).map(\.id) == ["p9"])
+        #expect(model.expandedProjects == ["p9"])
+        #expect(model.projectStates["p9"]?.loaded == true)
         #expect(Config.load(from: url).projects == ["p9"])
         model.removeProject("p9")
-        #expect(model.projects.isEmpty)
+        #expect(model.groups.isEmpty)
+        #expect(model.expandedProjects.isEmpty)
         #expect(Config.load(from: url).projects.isEmpty)
     }
 

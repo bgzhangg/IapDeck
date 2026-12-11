@@ -15,29 +15,31 @@ private struct PowerConfirmation: Identifiable {
 struct SidebarView: View {
     @Bindable var model: AppModel
     @ViewState private var selection: Set<String> = []
-    @ViewState private var collapsed: Set<String> = []
+    @ViewState private var collapsedGroups: Set<String> = []
     @ViewState private var confirmation: PowerConfirmation?
     @FocusState private var searchFocused: Bool
+
+    private var searching: Bool {
+        !model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             searchField
+            treeStatus
             List(selection: $selection) {
-                ForEach(model.projects) { project in
-                    Section(isExpanded: expandedBinding(project.id)) {
-                        if let error = project.error {
-                            Label(error, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .selectionDisabled()
-                        }
-                        ForEach(model.filtered(project)) { inst in
-                            VMRow(instance: inst, busy: model.busyInstances.contains(inst.key))
-                                .tag(inst.key)
+                ForEach(model.filteredGroups, id: \.group.id) { fg in
+                    Section(isExpanded: groupBinding(fg.group.id)) {
+                        ForEach(fg.projects, id: \.project.id) { fp in
+                            DisclosureGroup(isExpanded: projectBinding(fp)) {
+                                projectContent(fp)
+                            } label: {
+                                ProjectRow(project: fp.project, state: model.projectStates[fp.project.id])
+                                    .contextMenu { projectMenu(fp.project, in: fg.group) }
+                            }
                         }
                     } header: {
-                        projectHeader(project)
+                        Text(fg.group.title)
                     }
                 }
             }
@@ -47,17 +49,7 @@ struct SidebarView: View {
             } primaryAction: { keys in
                 connect(instances(keys))
             }
-            .overlay {
-                if model.projects.isEmpty {
-                    ContentUnavailableView {
-                        Label("Sin proyectos", systemImage: "cloud")
-                    } description: {
-                        Text("Añade un proyecto de Google Cloud con ⌘N.")
-                    } actions: {
-                        Button("Añadir proyecto…") { model.showAddProject = true }
-                    }
-                }
-            }
+            .overlay { emptyState }
         }
         .toolbar {
             ToolbarItemGroup {
@@ -68,7 +60,7 @@ struct SidebarView: View {
                 Button { model.showAddProject = true } label: {
                     Label("Añadir proyecto", systemImage: "plus")
                 }
-                .help("Añadir proyecto (⌘N)")
+                .help("Añadir un proyecto a mano (⌘N)")
             }
         }
         .onChange(of: model.searchFocusRequest) { searchFocused = true }
@@ -80,10 +72,78 @@ struct SidebarView: View {
         }
     }
 
+    @ViewBuilder
+    private var treeStatus: some View {
+        if model.isLoadingTree && model.groups.isEmpty {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Cargando proyectos…").foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .padding(.bottom, 6)
+        } else if let error = model.treeError {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if searching && model.filteredGroups.isEmpty && !model.groups.isEmpty {
+            ContentUnavailableView.search(text: model.searchText)
+        } else if model.groups.isEmpty && !model.isLoadingTree && model.gcloud != nil {
+            ContentUnavailableView {
+                Label("Sin proyectos", systemImage: "cloud")
+            } description: {
+                Text("Tu cuenta no ve ningún proyecto. Puedes añadir uno a mano con ⌘N.")
+            } actions: {
+                Button("Añadir proyecto…") { model.showAddProject = true }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func projectContent(_ fp: FilteredProject) -> some View {
+        let state = model.projectStates[fp.project.id]
+        if let error = state?.error {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .selectionDisabled()
+        }
+        if let vms = fp.instances {
+            if vms.isEmpty && !searching {
+                Text("Sin VMs")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .selectionDisabled()
+            }
+            ForEach(vms) { inst in
+                VMRow(instance: inst, busy: model.busyInstances.contains(inst.key))
+                    .tag(inst.key)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func projectMenu(_ project: CloudProject, in group: ProjectGroup) -> some View {
+        Button("Actualizar") { Task { await model.reload(project: project.id) } }
+        if group.kind == .manual {
+            Divider()
+            Button("Quitar proyecto", role: .destructive) { model.removeProject(project.id) }
+        }
+    }
+
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Buscar (nombre, IP o zona)", text: $model.searchText)
+            TextField("Buscar organización, proyecto o VM", text: $model.searchText)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onExitCommand { model.searchText = ""; searchFocused = false }
@@ -98,26 +158,6 @@ struct SidebarView: View {
         .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-    }
-
-    private func projectHeader(_ project: ProjectState) -> some View {
-        HStack(spacing: 6) {
-            Text(project.id)
-            if project.error != nil {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
-                    .help(project.error ?? "")
-            }
-            Spacer()
-            if project.isLoading {
-                ProgressView().controlSize(.mini)
-            }
-        }
-        .contextMenu {
-            Button("Actualizar") { Task { await model.reload(project: project.id) } }
-            Divider()
-            Button("Quitar proyecto", role: .destructive) { model.removeProject(project.id) }
-        }
     }
 
     @ViewBuilder
@@ -145,9 +185,16 @@ struct SidebarView: View {
         Task { for inst in insts { await model.connect(inst) } }
     }
 
-    private func expandedBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { !collapsed.contains(id) },
-                set: { if $0 { collapsed.remove(id) } else { collapsed.insert(id) } })
+    private func groupBinding(_ id: String) -> Binding<Bool> {
+        Binding(get: { searching || !collapsedGroups.contains(id) },
+                set: { if $0 { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) } })
+    }
+
+    /// Mientras se busca, los proyectos con VMs coincidentes se ven abiertos.
+    private func projectBinding(_ fp: FilteredProject) -> Binding<Bool> {
+        let id = fp.project.id
+        return Binding(get: { (searching && fp.vmMatch) || model.expandedProjects.contains(id) },
+                       set: { open in Task { await model.setExpanded(id, open) } })
     }
 
     private var confirmationBinding: Binding<Bool> {

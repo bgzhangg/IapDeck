@@ -10,6 +10,8 @@ public struct ProjectState: Identifiable, Equatable {
     public var instances: [Instance] = []
     public var error: String?
     public var isLoading = false
+    /// Ya se cargaron sus VMs al menos una vez (aunque no tenga ninguna).
+    public var loaded = false
 
     public init(id: String) { self.id = id }
 }
@@ -28,7 +30,19 @@ public final class AppModel {
     public let config: Config
     public var gcloud: GcloudEnvironment?
     public var isLocatingGcloud = false
-    public var projects: [ProjectState] = []
+    /// Árbol de la barra lateral: organizaciones (y otros grupos) con sus proyectos.
+    public var groups: [ProjectGroup] = []
+    public var isLoadingTree = false
+    public var treeError: String?
+    /// VMs ya cargadas, por proyecto.
+    public var projectStates: [String: ProjectState] = [:]
+    /// Proyectos desplegados en la barra lateral (se guardan en la config).
+    public var expandedProjects: Set<String>
+    /// Aviso de sesión de gcloud caducada o sin cuenta activa.
+    public var authProblem: String?
+    /// Cuenta activa de gcloud y las demás disponibles.
+    public var account: String?
+    public var accounts: [String] = []
     public var sessions: [Session] = []
     public var selectedSessionID: UUID?
     public var searchText = ""
@@ -50,6 +64,11 @@ public final class AppModel {
     }
     @ObservationIgnored var pollInterval: TimeInterval = 3
     @ObservationIgnored var pollTimeout: TimeInterval = 180
+    @ObservationIgnored private var cloudProjects: [CloudProject] = []
+    @ObservationIgnored private var organizations: [Organization] = []
+    @ObservationIgnored private var folderOrganizations: [String: String] = [:]
+    /// Cambia al cambiar de cuenta: las cargas en curso de la cuenta anterior se descartan.
+    @ObservationIgnored private var cacheGeneration = 0
 
     public init(config: Config,
                 gcloud: GcloudEnvironment?,
@@ -61,7 +80,8 @@ public final class AppModel {
         self.keychain = keychain
         self.runner = runner
         self.sessionFactory = sessionFactory
-        self.projects = config.projects.map(ProjectState.init(id:))
+        self.expandedProjects = Set(config.expandedProjects)
+        rebuildGroups()
     }
 
     // MARK: gcloud
@@ -83,75 +103,137 @@ public final class AppModel {
         }
     }
 
-    // MARK: Proyectos
+    // MARK: Árbol de proyectos
 
-    private func index(of project: String) -> Int? {
-        projects.firstIndex { $0.id == project }
+    private func rebuildGroups() {
+        groups = buildProjectGroups(projects: cloudProjects, organizations: organizations,
+                                    folderOrganizations: folderOrganizations, manual: config.projects)
+    }
+
+    /// Pide a gcloud los proyectos y organizaciones de la cuenta y rehace el árbol.
+    public func reloadTree() async {
+        guard let gcloud else {
+            treeError = "No se encontró gcloud."
+            return
+        }
+        isLoadingTree = true
+        defer { isLoadingTree = false }
+        let runner = self.runner
+        async let projectsResult = runner(gcloud.argv(Commands.listProjects()), gcloud.environment)
+        async let orgsResult = runner(gcloud.argv(Commands.listOrganizations()), gcloud.environment)
+        let (pr, or) = await (projectsResult, orgsResult)
+
+        var cloud: [CloudProject] = []
+        if pr.status == 0 {
+            do {
+                cloud = try parseProjects(json: Data(pr.stdout.utf8))
+                treeError = nil
+            } catch {
+                treeError = "gcloud devolvió una respuesta que no se entiende."
+            }
+        } else {
+            let message = report(pr)
+            treeError = Self.isAuthError(pr) ? nil : message
+        }
+        // Sin permiso para listar organizaciones se agrupa igual, por su ID.
+        let orgs = or.status == 0 ? ((try? parseOrganizations(json: Data(or.stdout.utf8))) ?? []) : []
+        let folders = Set(cloud.compactMap { $0.parent?.kind == .folder ? $0.parent?.id : nil })
+        let folderOrgs = await resolveFolderOrganizations(folders) { id in
+            let r = await runner(gcloud.argv(Commands.describeFolder(id)), gcloud.environment)
+            guard r.status == 0 else { return nil }
+            return try? parseFolderParent(json: Data(r.stdout.utf8))
+        }
+        cloudProjects = cloud
+        organizations = orgs
+        folderOrganizations = folderOrgs
+        rebuildGroups()
+    }
+
+    /// Lista filtrada por el buscador.
+    public var filteredGroups: [FilteredGroup] {
+        let loaded = projectStates.compactMapValues { $0.loaded ? $0.instances : nil }
+        return filterGroups(groups, instances: loaded, query: searchText)
+    }
+
+    /// Despliega o pliega un proyecto; al desplegarlo por primera vez carga sus VMs.
+    public func setExpanded(_ project: String, _ expanded: Bool) async {
+        if expanded { expandedProjects.insert(project) } else { expandedProjects.remove(project) }
+        config.expandedProjects = expandedProjects.sorted()
+        saveConfig()
+        if expanded, projectStates[project] == nil {
+            await reload(project: project)
+        }
     }
 
     public func reload(project: String) async {
-        guard let i = index(of: project) else { return }
+        let generation = cacheGeneration
+        var state = projectStates[project] ?? ProjectState(id: project)
         guard let gcloud else {
-            projects[i].error = "No se encontró gcloud."
+            state.error = "No se encontró gcloud."
+            projectStates[project] = state
             return
         }
-        projects[i].isLoading = true
+        state.isLoading = true
+        projectStates[project] = state
         let result = await runner(gcloud.argv(Commands.listInstances(project: project)), gcloud.environment)
-        guard let j = index(of: project) else { return }
-        projects[j].isLoading = false
+        guard generation == cacheGeneration else { return }
+        var s = projectStates[project] ?? ProjectState(id: project)
+        s.isLoading = false
         if result.status == 0 {
             do {
-                projects[j].instances = try parseInstances(project: project, json: Data(result.stdout.utf8))
-                projects[j].error = nil
+                s.instances = try parseInstances(project: project, json: Data(result.stdout.utf8))
+                s.error = nil
+                s.loaded = true
             } catch {
-                projects[j].error = "gcloud devolvió una respuesta que no se entiende."
+                s.error = "gcloud devolvió una respuesta que no se entiende."
             }
         } else {
-            projects[j].error = Self.readableError(result)
+            s.error = report(result)
         }
+        projectStates[project] = s
     }
 
+    /// Recarga el árbol y los proyectos desplegados (⌘R).
     public func reloadAll() async {
+        await refreshAccounts()
+        await reloadTree()
+        let visible = Set(groups.flatMap(\.projects).map(\.id))
         await withTaskGroup(of: Void.self) { group in
-            for p in projects.map(\.id) {
+            for p in expandedProjects.intersection(visible).sorted() {
                 group.addTask { await self.reload(project: p) }
             }
         }
     }
 
+    /// Añade a mano un proyecto que la cuenta no lista (p. ej. solo con permisos de Compute).
     public func addProject(_ id: String) async {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         config.addProject(trimmed)
         saveConfig()
-        if index(of: trimmed) == nil {
-            projects.append(ProjectState(id: trimmed))
-        }
-        await reload(project: trimmed)
+        rebuildGroups()
+        await setExpanded(trimmed, true)
     }
 
     public func removeProject(_ id: String) {
         config.removeProject(id)
+        expandedProjects.remove(id)
+        config.expandedProjects = expandedProjects.sorted()
         saveConfig()
-        projects.removeAll { $0.id == id }
-    }
-
-    public func filtered(_ project: ProjectState) -> [Instance] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return project.instances }
-        return project.instances.filter {
-            $0.name.lowercased().contains(q)
-                || ($0.internalIP ?? "").lowercased().contains(q)
-                || $0.zone.lowercased().contains(q)
-        }
+        projectStates[id] = nil
+        rebuildGroups()
     }
 
     public func instance(forKey key: String) -> Instance? {
-        for p in projects {
+        for p in projectStates.values {
             if let i = p.instances.first(where: { $0.key == key }) { return i }
         }
         return nil
     }
+
+    // MARK: Cuentas de gcloud
+
+    public func refreshAccounts() async {}
 
     // MARK: Encender / apagar / reiniciar
 
@@ -163,7 +245,7 @@ public final class AppModel {
         defer { busyInstances.remove(inst.key) }
         let result = await runner(gcloud.argv(Commands.instanceAction(inst, action)), gcloud.environment)
         guard result.status == 0 else {
-            alertMessage = "No se pudo \(Self.verb(action)) \(inst.name): \(Self.readableError(result))"
+            alertMessage = "No se pudo \(Self.verb(action)) \(inst.name): \(report(result))"
             return false
         }
         setStatus(of: inst, to: action == .stop ? "STOPPING" : (action == .start ? "STAGING" : inst.status))
@@ -179,10 +261,9 @@ public final class AppModel {
     }
 
     private func setStatus(of inst: Instance, to status: String) {
-        guard let p = index(of: inst.project),
-              let i = projects[p].instances.firstIndex(where: { $0.key == inst.key }) else { return }
-        let old = projects[p].instances[i]
-        projects[p].instances[i] = Instance(project: old.project, zone: old.zone, name: old.name,
+        guard let i = projectStates[inst.project]?.instances.firstIndex(where: { $0.key == inst.key }),
+              let old = projectStates[inst.project]?.instances[i] else { return }
+        projectStates[inst.project]?.instances[i] = Instance(project: old.project, zone: old.zone, name: old.name,
                                             status: status, os: old.os, internalIP: old.internalIP)
     }
 
@@ -343,10 +424,23 @@ public final class AppModel {
 
     // MARK: Errores
 
+    static func isAuthError(_ result: ProcessResult) -> Bool {
+        GcloudErrors.isAuthError(GcloudErrors.message(fromStderr: result.stderr))
+            || GcloudErrors.isAuthError(result.stderr)
+    }
+
+    /// Mensaje legible; si el error es de sesión, muestra además el aviso con «Iniciar sesión».
+    func report(_ result: ProcessResult) -> String {
+        if Self.isAuthError(result) {
+            authProblem = "La sesión de gcloud\(account.map { " de \($0)" } ?? "") ha caducado."
+        }
+        return Self.readableError(result)
+    }
+
     static func readableError(_ result: ProcessResult) -> String {
         let message = GcloudErrors.message(fromStderr: result.stderr)
-        if GcloudErrors.isAuthError(message) || GcloudErrors.isAuthError(result.stderr) {
-            return "La sesión de gcloud ha caducado o no hay cuenta activa. Ejecuta «gcloud auth login» en la Terminal y actualiza (⌘R)."
+        if isAuthError(result) {
+            return "La sesión de gcloud ha caducado o no hay cuenta activa. Pulsa «Iniciar sesión»."
         }
         return message.isEmpty ? "gcloud terminó con código \(result.status)." : message
     }

@@ -123,6 +123,16 @@ private func vm(_ project: String, _ name: String, ip: String? = nil, zone: Stri
         #expect(filterGroups(groups, instances: [:], query: "FACTURACION").flatMap(\.projects).map(\.project.id) == ["p"])
     }
 
+    @Test func testFilterInstances() {
+        let vms = [vm("datos", "db-01", ip: "10.0.0.5"), vm("web-prod", "Caché", zone: "us-east1-b")]
+        #expect(filterInstances(vms, query: "").count == 2)
+        #expect(filterInstances(vms, query: "10.0.0.5").map(\.name) == ["db-01"])
+        #expect(filterInstances(vms, query: "us-east").map(\.name) == ["Caché"])
+        #expect(filterInstances(vms, query: "cache").map(\.name) == ["Caché"])
+        #expect(filterInstances(vms, query: "WEB-PROD").map(\.name) == ["Caché"])
+        #expect(filterInstances(vms, query: "nada").isEmpty)
+    }
+
     @Test func testFilterIgnoresUnloadedProjectsForVMs() {
         #expect(filterGroups(sample, instances: [:], query: "db-01").isEmpty)
     }

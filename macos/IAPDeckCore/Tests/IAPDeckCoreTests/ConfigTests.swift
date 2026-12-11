@@ -31,6 +31,31 @@ private func readJSON(_ url: URL) throws -> [String: Any] {
         #expect((json["macos"] as? [String: Any])?["expanded_projects"] as? [String] == ["b", "a"])
     }
 
+    @Test func testFavoritesUseLinuxFormat() throws {
+        let url = tempConfigURL()
+        let c = Config.load(from: url)
+        c.setFavorite("p/z/a", true)
+        c.setFavorite("p/z/b", true)
+        c.setFavorite("p/z/a", true)
+        #expect(c.favorites == ["p/z/a", "p/z/b"])
+        #expect(c.isFavorite("p/z/b"))
+        c.setFavorite("p/z/a", false)
+        try c.save()
+        let json = try readJSON(url)
+        #expect(json["favorites"] as? [String] == ["p/z/b"])
+        #expect(Config.load(from: url).favorites == ["p/z/b"])
+    }
+
+    @Test func testCollapsedGroups() throws {
+        let url = tempConfigURL()
+        let c = Config.load(from: url)
+        #expect(c.collapsedGroups == [])
+        c.collapsedGroups = ["org:1", "favorites"]
+        try c.save()
+        #expect(Config.load(from: url).collapsedGroups == ["org:1", "favorites"])
+        #expect((try readJSON(url)["macos"] as? [String: Any])?["collapsed_groups"] as? [String] == ["org:1", "favorites"])
+    }
+
     @Test func testRoundTrip() throws {
         let url = tempConfigURL()
         let c = Config.load(from: url)

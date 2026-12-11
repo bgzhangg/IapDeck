@@ -108,11 +108,24 @@ public struct FilteredGroup: Equatable, Sendable {
     public let projects: [FilteredProject]
 }
 
+private func matches(_ text: String, _ query: String) -> Bool {
+    text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+}
+
+/// VMs que coinciden con el buscador (nombre, IP, zona o proyecto).
+public func filterInstances(_ instances: [Instance], query: String) -> [Instance] {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return instances }
+    return instances.filter {
+        matches($0.name, q) || matches($0.internalIP ?? "", q) || matches($0.zone, q) || matches($0.project, q)
+    }
+}
+
 /// Filtra el árbol con el texto del buscador (organización, proyecto o VM cargada).
 public func filterGroups(_ groups: [ProjectGroup], instances: [String: [Instance]],
                          query: String) -> [FilteredGroup] {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    func has(_ s: String) -> Bool { s.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    func has(_ s: String) -> Bool { matches(s, q) }
     return groups.compactMap { group in
         let all = group.projects.map { FilteredProject(project: $0, instances: instances[$0.id], vmMatch: false) }
         if q.isEmpty || has(group.title) { return FilteredGroup(group: group, projects: all) }

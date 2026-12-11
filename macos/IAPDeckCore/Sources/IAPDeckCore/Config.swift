@@ -55,6 +55,20 @@ public final class Config {
         data["projects"] = projects.filter { $0 != project }
     }
 
+    // MARK: Favoritos (clave "favorites", formato Linux: claves «proyecto/zona/vm»)
+
+    public var favorites: [String] { data["favorites"] as? [String] ?? [] }
+
+    public func isFavorite(_ key: String) -> Bool { favorites.contains(key) }
+
+    public func setFavorite(_ key: String, _ favorite: Bool) {
+        if favorite {
+            if !isFavorite(key) { data["favorites"] = favorites + [key] }
+        } else {
+            data["favorites"] = favorites.filter { $0 != key }
+        }
+    }
+
     // MARK: Usuario RDP (clave "rdp", formato Linux)
 
     public func rdpUser(_ key: String) -> RdpUser {
@@ -107,6 +121,12 @@ public final class Config {
     public var terminalFontSize: Int {
         get { (mac["terminal_font_size"] as? NSNumber)?.intValue ?? 13 }
         set { mac["terminal_font_size"] = newValue }
+    }
+
+    /// Grupos plegados en la barra lateral (organizaciones, «favorites»…).
+    public var collapsedGroups: [String] {
+        get { mac["collapsed_groups"] as? [String] ?? [] }
+        set { mac["collapsed_groups"] = newValue }
     }
 
     /// Proyectos desplegados en la barra lateral (se recargan al abrir la app).

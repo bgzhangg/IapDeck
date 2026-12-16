@@ -26,15 +26,13 @@ struct RdpSessionView: View {
                     .font(.callout)
             }
 
-            HStack {
-                Button("Abrir de nuevo en Windows App") { session.openInWindowsApp() }
-                    .disabled(!(session.state == .open || session.state == .windowsAppMissing))
-                Button("Copiar contraseña") { session.copyPassword() }
-                    .disabled(session.state != .open)
-                Button("Reconectar") { Task { await session.reconnect() } }
-                    .disabled(session.state == .connecting)
-                Button("Desconectar") { session.disconnect() }
-                    .disabled(session.state == .disconnected)
+            // En ventanas estrechas los cuatro botones no caben en una fila.
+            ViewThatFits(in: .horizontal) {
+                HStack { windowsAppButtons; tunnelButtons }
+                VStack(alignment: .leading) {
+                    HStack { windowsAppButtons }
+                    HStack { tunnelButtons }
+                }
             }
 
             Button("Cambiar credenciales…", action: editCredentials)
@@ -48,6 +46,22 @@ struct RdpSessionView: View {
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var windowsAppButtons: some View {
+        Button("Abrir de nuevo en Windows App") { session.openInWindowsApp() }
+            .disabled(!(session.state == .open || session.state == .windowsAppMissing))
+        Button("Copiar contraseña") { session.copyPassword() }
+            .disabled(session.state != .open)
+    }
+
+    @ViewBuilder
+    private var tunnelButtons: some View {
+        Button("Reconectar") { Task { await session.reconnect() } }
+            .disabled(session.state == .connecting)
+        Button("Desconectar") { session.disconnect() }
+            .disabled(session.state == .disconnected)
     }
 
     @ViewBuilder

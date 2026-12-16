@@ -9,7 +9,7 @@ private final class NoOpener: RdpOpener { func open(_ url: URL) -> Bool { false 
 /// Una pestaña no debe hacer crecer el tamaño mínimo de la ventana: si supera la pantalla,
 /// macOS deja la ventana entera en blanco (pasaba al abrir una sesión RDP).
 @MainActor @Suite struct WindowLayoutTests {
-    private func minimumSize(with kind: SessionKind?) -> CGSize {
+    private func minimumSize(with kind: SessionKind?, authProblem: String? = nil) -> CGSize {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("layout-\(UUID())/config.json")
         let cfg = Config.load(from: url)
         cfg.addProject("p1")
@@ -26,6 +26,7 @@ private final class NoOpener: RdpOpener { func open(_ url: URL) -> Bool { false 
             }
             return s
         })
+        model.authProblem = authProblem
         if let kind {
             let inst = Instance(project: "p1", zone: "z", name: "win", status: "RUNNING", os: kind == .rdp ? .windows : .linux)
             let session = model.sessionFactory!(inst, kind)
@@ -44,6 +45,26 @@ private final class NoOpener: RdpOpener { func open(_ url: URL) -> Bool { false 
         let rdp = minimumSize(with: .rdp)
         #expect(rdp.height == empty.height)
         #expect(rdp.width == empty.width)
+    }
+
+    /// El aviso de sesión caducada tampoco: si no cabe, la cabecera se mete bajo la barra de título.
+    @Test func testAuthProblemKeepsWindowMinimumSize() {
+        let empty = minimumSize(with: nil)
+        let warned = minimumSize(with: nil, authProblem: "La sesión de gcloud de una_cuenta_bastante_larga@organizacion.example.com ha caducado.")
+        #expect(warned == empty)
+    }
+
+    @Test func testTreeErrorKeepsWindowMinimumSize() async {
+        let cfg = Config.load(from: FileManager.default.temporaryDirectory.appendingPathComponent("layout-\(UUID())/config.json"))
+        let long = String(repeating: "No se pudo conectar con el servidor de proyectos. ", count: 6)
+        let model = AppModel(config: cfg, gcloud: GcloudEnvironment(gcloudPath: "/usr/bin/true", environment: [:]),
+                             runner: { _, _ in ProcessResult(status: 1, stdout: "", stderr: "ERROR: (gcloud.projects.list) " + long) })
+        await model.reloadTree()
+        #expect(model.treeError != nil)
+        let host = NSHostingView(rootView: ContentView(model: model))
+        host.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize == minimumSize(with: nil))
     }
 
     /// La hoja de credenciales debe medir lo mismo aunque macOS le proponga un ancho mínimo.

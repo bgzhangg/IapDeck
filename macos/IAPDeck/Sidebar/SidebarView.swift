@@ -171,6 +171,8 @@ struct SidebarView: View {
             Label(error, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(4)
+                .help(error)
                 .textSelection(.enabled)
                 .selectionDisabled()
         }

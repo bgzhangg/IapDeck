@@ -36,16 +36,18 @@ struct AccountHeader: View {
             .help("Cuenta de gcloud")
 
             if let problem = model.authProblem {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.yellow)
-                    Text(problem)
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                // Sin .fixedSize(vertical:): dispara la altura mínima de la ventana (ver WindowLayoutTests).
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text(problem)
+                            .font(.caption)
+                    }
                     Button("Iniciar sesión") { model.openLogin(account: model.account) }
                         .controlSize(.small)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
                 .background(.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
             }

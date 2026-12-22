@@ -22,6 +22,7 @@ CSS = """
 .status-dot.stopped { background-color: alpha(currentColor, 0.35); }
 .status-dot.error { background-color: #e01b24; }
 .quick-card { padding: 12px 16px; }
+.org-header { padding: 4px 6px; font-weight: 600; }
 .session-title { font-size: 1.25em; font-weight: 500; }
 """
 

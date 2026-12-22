@@ -156,6 +156,9 @@ struct SidebarView: View {
                     .accessibilityLabel("Abrir \(group.name) en mosaico")
             }
             .buttonStyle(.plain)
+            // La lista une la cabecera en un solo elemento: VoiceOver llega a los botones por aquí.
+            .accessibilityAction(named: "Conectar a todas") { Task { await model.connectGroup(group) } }
+            .accessibilityAction(named: "Abrir en mosaico") { model.openMosaic(group) }
             .contextMenu {
                 Button("Conectar a todas") { Task { await model.connectGroup(group) } }
                 Button("Abrir en mosaico") { model.openMosaic(group) }

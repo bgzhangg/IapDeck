@@ -105,3 +105,30 @@ def test_ssh_settings(tmp_path):
     assert cfg.ssh_settings("k") == {"user": "", "key_file": ""}
     cfg.set_ssh_settings("k", {"user": "deploy", "key_file": "", "x": 1})
     assert cfg.ssh_settings("k") == {"user": "deploy", "key_file": ""}
+
+
+def test_rdp_port_is_fixed_per_vm(tmp_path):
+    path = tmp_path / "c.json"
+    c = Config.load(path)
+    assert c.rdp_port("a", lambda p: p != 33890) == 33891
+    assert c.rdp_port("b", lambda p: True) == 33890
+    assert c.rdp_port("c", lambda p: True) == 33892
+    c.save()
+    # Guardado: el mismo aunque ahora esté ocupado (lo decide el túnel).
+    assert Config.load(path).rdp_port("a", lambda p: False) == 33891
+
+
+def test_sidebar_state_keeps_mac_settings(tmp_path):
+    path = tmp_path / "c.json"
+    path.write_text('{"macos": {"collapsed_groups": ["org:9"]}}')
+    c = Config.load(path)
+    c.set_group_collapsed("org:1", True)
+    c.set_group_collapsed("org:1", True)
+    c.set_project_collapsed("p", True)
+    c.save()
+    again = Config.load(path)
+    assert again.is_group_collapsed("org:1") and not again.is_group_collapsed("org:9")
+    assert again.is_project_collapsed("p")
+    again.set_group_collapsed("org:1", False)
+    assert not again.is_group_collapsed("org:1")
+    assert '"org:9"' in path.read_text()

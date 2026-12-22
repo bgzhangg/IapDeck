@@ -1,4 +1,4 @@
-"""Diálogos: añadir proyecto, credenciales RDP, confirmaciones."""
+"""Diálogos: credenciales RDP, opciones por VM, confirmaciones."""
 
 from __future__ import annotations
 
@@ -7,40 +7,6 @@ from typing import Callable
 from gi.repository import Adw, Gtk
 
 from ..model import Instance
-
-
-def ask_project(parent: Gtk.Widget, on_done: Callable[[str], None]) -> None:
-    dialog = Adw.AlertDialog(heading="Añadir proyecto",
-                             body="Introduce el ID del proyecto de Google Cloud")
-    entry = Adw.EntryRow(title="ID del proyecto")
-    group = Adw.PreferencesGroup()
-    group.add(entry)
-    dialog.set_extra_child(group)
-    dialog.add_response("cancel", "Cancelar")
-    dialog.add_response("add", "Añadir")
-    dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
-    dialog.set_default_response("add")
-    dialog.set_close_response("cancel")
-    done = {"called": False}
-
-    def finish(response):
-        if not done["called"]:
-            done["called"] = True
-            if response == "add":
-                on_done(entry.get_text())
-
-    def activate(_e):
-        finish("add")
-        dialog.close()
-
-    entry.connect("entry-activated", activate)
-
-    def on_response(_d, response):
-        finish(response)
-
-    dialog.connect("response", on_response)
-    dialog.present(parent)
-    entry.grab_focus()
 
 
 def ask_rdp_credentials(parent: Gtk.Widget, inst: Instance, username: str, domain: str,

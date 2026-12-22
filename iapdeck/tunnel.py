@@ -14,13 +14,17 @@ class TunnelError(Exception):
     pass
 
 
+class PortInUseError(TunnelError):
+    """El puerto local pedido lo está usando otro programa."""
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
-def _port_open(port: int) -> bool:
+def port_open(port: int) -> bool:
     try:
         socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
         return True
@@ -63,8 +67,8 @@ class IapTunnel:
 
     def start(self, timeout: float = 30, local_port: int | None = None) -> int:
         self.stop()
-        if local_port and _port_open(local_port):
-            raise TunnelError(f"El puerto local {local_port} ya está en uso.")
+        if local_port and port_open(local_port):
+            raise PortInUseError(f"El puerto local {local_port} ya está en uso.")
         port = local_port or free_port()
         stderr = tempfile.TemporaryFile()
         with self._lock:
@@ -86,7 +90,7 @@ class IapTunnel:
                 if generation != self._generation:
                     raise TunnelError("Conexión cancelada.")
                 raise TunnelError(self._read(stderr) or f"gcloud terminó con código {proc.returncode}")
-            if _port_open(port):
+            if port_open(port):
                 if proc.poll() is None:
                     return port
                 continue  # el puerto lo ocupa otro proceso: lo detecta la siguiente vuelta
@@ -94,6 +98,13 @@ class IapTunnel:
         msg = self._read(stderr)
         self.stop()
         raise TunnelError("El túnel no respondió a tiempo." + (f"\n{msg}" if msg else ""))
+
+    def start_preferring(self, local_port: int, timeout: float = 30) -> int:
+        """Como `start`, en `local_port` si está libre y, si no, en otro cualquiera."""
+        try:
+            return self.start(timeout, local_port)
+        except PortInUseError:
+            return self.start(timeout)
 
     def stop(self) -> None:
         with self._lock:

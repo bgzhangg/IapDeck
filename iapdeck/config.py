@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Callable
 
 from .model import Instance
 
@@ -26,6 +27,8 @@ PREF_DEFAULTS = {
     "terminal_font_size": 11,
 }
 
+FIRST_RDP_PORT = 33890
+
 
 def default_path() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -39,7 +42,7 @@ class Config:
         self._data.setdefault("projects", [])
         for key, default in (("rdp", {}), ("favorites", []), ("groups", {}),
                              ("rdp_settings", {}), ("last_sessions", []), ("prefs", {}),
-                             ("ssh_settings", {})):
+                             ("ssh_settings", {}), ("rdp_ports", {}), ("linux", {})):
             self._data.setdefault(key, default)
 
     @classmethod
@@ -127,6 +130,39 @@ class Config:
 
     def set_rdp_settings(self, key: str, settings: dict) -> None:
         self._data["rdp_settings"][key] = {k: settings.get(k, v) for k, v in RDP_DEFAULTS.items()}
+
+    # --- puerto local fijo de RDP por VM ---------------------------------------
+    def rdp_port(self, key: str, is_free: Callable[[int], bool]) -> int:
+        """Puerto guardado de la VM o, la primera vez, el primero libre desde 33890 que no
+        use otra VM. Con un puerto fijo, FreeRDP reconoce el certificado de cada VM."""
+        ports = self._data["rdp_ports"]
+        if isinstance(ports.get(key), int):
+            return ports[key]
+        port = FIRST_RDP_PORT
+        while port < 65535 and (port in ports.values() or not is_free(port)):
+            port += 1
+        ports[key] = port
+        return port
+
+    # --- estado de la barra lateral (propio de Linux) ----------------------------
+    def _flagged(self, name: str) -> list[str]:
+        return list(self._data["linux"].get(name, []))
+
+    def _set_flag(self, name: str, item: str, on: bool) -> None:
+        items = [i for i in self._flagged(name) if i != item]
+        self._data["linux"][name] = items + [item] if on else items
+
+    def is_group_collapsed(self, group_id: str) -> bool:
+        return group_id in self._flagged("collapsed_groups")
+
+    def set_group_collapsed(self, group_id: str, collapsed: bool) -> None:
+        self._set_flag("collapsed_groups", group_id, collapsed)
+
+    def is_project_collapsed(self, project: str) -> bool:
+        return project in self._flagged("collapsed_projects")
+
+    def set_project_collapsed(self, project: str, collapsed: bool) -> None:
+        self._set_flag("collapsed_projects", project, collapsed)
 
     # --- sesiones de la última vez -------------------------------------------
     def set_last_sessions(self, instances: list[Instance]) -> None:

@@ -196,7 +196,7 @@ private struct RdpOptionsSheet: View {
                 Text("El ancho y el alto van de 200 a 8192.").font(.caption).foregroundStyle(.red)
             }
             if share {
-                Text("La carpeta se elige una sola vez en Windows App: Ajustes → General → «Si la redirección de carpetas está habilitada para archivos RDP…» → Elegir carpeta.")
+                Text("La carpeta se elige una sola vez en Windows App: Settings → General → «If folder redirection is enabled for RDP files…» → Choose Folder.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

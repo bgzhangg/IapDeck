@@ -10,10 +10,13 @@ from ..commands import (describe_status_cmd, instance_action_cmd, list_accounts_
                         reset_windows_password_cmd, scp_download_cmd, scp_upload_cmd,
                         set_account_cmd)
 from ..config import Config
+from ..errors import is_auth_error
 from ..model import Instance
+from ..projects import CloudTree, load_tree
 from .async_util import run_command, run_command_async, run_in_thread
 from . import dialogs
-from .dialogs import ask_project, confirm
+from .dialogs import confirm
+from .project_browser import ProjectBrowser
 from .rdp_page import RdpPage
 from .sidebar import Sidebar
 from .mosaic_page import MosaicPage
@@ -35,19 +38,28 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title="IAP Deck", default_width=1280,
                          default_height=800)
         self.config = config
+        self._shut_down = False
+        self._tree_load = 0
+        self._tree_loading = False
+        self._tree_error: str | None = None
+        self.cloud_tree = CloudTree()
+        self.browser: ProjectBrowser | None = None
+        self._close_dialog_open = False
         self.set_size_request(360, 300)
 
         # --- barra lateral ---
         self.sidebar = Sidebar(config, self)
         side_header = Adw.HeaderBar()
         side_header.set_title_widget(Adw.WindowTitle(title="IAP Deck"))
-        add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Añadir proyecto")
+        add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Añadir proyectos (Ctrl+N)")
         add_btn.connect("clicked", lambda _b: self.add_project())
         side_header.pack_start(add_btn)
         refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic",
                                  tooltip_text="Actualizar todo (F5)")
-        refresh_btn.connect("clicked", lambda _b: self.sidebar.refresh())
+        refresh_btn.connect("clicked", lambda _b: self.refresh_all())
         main_menu = Gio.Menu()
+        main_menu.append("Plegar todas las organizaciones", "win.collapse-all")
+        main_menu.append("Desplegar todas las organizaciones", "win.expand-all")
         main_menu.append("Preferencias", "win.preferences")
         main_menu.append("Atajos de teclado", "win.shortcuts")
         main_menu.append("Acerca de IAP Deck", "win.about")
@@ -111,6 +123,7 @@ class Window(Adw.ApplicationWindow):
         self._update_empty()
         self.connect("close-request", self._on_close_request)
         self.check_account()
+        self.reload_tree()
         self._refresh_timer = 0
         self.schedule_auto_refresh()
         self._offer_restore()
@@ -157,10 +170,12 @@ class Window(Adw.ApplicationWindow):
         actions = {
             "close-tab": (self._close_current_tab, ["<Control>w"]),
             "search": (self.sidebar.focus_search, ["<Control>f"]),
-            "refresh": (self.sidebar.refresh, ["F5"]),
+            "refresh": (self.refresh_all, ["F5"]),
             "toggle-sidebar": (lambda: self.split.set_show_sidebar(
                 not self.split.get_show_sidebar()), ["F9"]),
             "add-project": (self.add_project, ["<Control>n"]),
+            "collapse-all": (lambda: self.sidebar.set_all_collapsed(True), []),
+            "expand-all": (lambda: self.sidebar.set_all_collapsed(False), []),
             "preferences": (self.show_preferences, ["<Control>comma"]),
             "shortcuts": (self.show_shortcuts, ["<Control>question"]),
             "about": (self.show_about, []),
@@ -244,8 +259,9 @@ class Window(Adw.ApplicationWindow):
                 self.toast(f"No se pudo cambiar de cuenta: {err}")
                 return
             self.toast(f"Usando la cuenta {account}")
+            self.cloud_tree = CloudTree()  # lo que veía la cuenta anterior ya no vale
             self.check_account()
-            self.sidebar.refresh()
+            self.refresh_all()
 
         run_command_async(set_account_cmd(account), done)
 
@@ -265,7 +281,7 @@ class Window(Adw.ApplicationWindow):
             if connected:
                 return
             self.check_account()
-            self.sidebar.refresh()
+            self.refresh_all()
             if p.exit_code == 0:
                 # Inicio de sesión correcto: no hace falta dejar la pestaña abierta.
                 tab = self.tab_view.get_page(p)
@@ -286,8 +302,54 @@ class Window(Adw.ApplicationWindow):
         self.banner.set_revealed(True)
 
     # --- proyectos y VMs ----------------------------------------------------------
+    def refresh_all(self):
+        self.sidebar.refresh()
+        self.reload_tree()
+
+    def reload_tree(self):
+        """Pide a gcloud los proyectos y organizaciones de la cuenta activa."""
+        self._tree_load += 1
+        load = self._tree_load
+        self._tree_loading = True
+        self._update_browser()
+
+        def done(tree, error):
+            if load != self._tree_load:
+                return  # se cambió de cuenta o se volvió a pedir entretanto
+            self._tree_loading = False
+            self._tree_error = str(error) if error else None
+            if error:
+                if is_auth_error(str(error)):
+                    self.auth_expired(str(error))
+            else:
+                self.cloud_tree = tree
+                self.sidebar.set_tree(tree)
+            self._update_browser()
+
+        run_in_thread(lambda: load_tree(run_command), done)
+
+    def _update_browser(self):
+        if not self.browser:
+            return
+        if self._tree_loading and not self.cloud_tree.projects:
+            self.browser.show_loading()
+        elif self._tree_error:
+            self.browser.show_error(self._tree_error, is_auth_error(self._tree_error))
+        else:
+            self.browser.set_tree(self.cloud_tree)
+
     def add_project(self):
-        ask_project(self, self.sidebar.add_project)
+        if self.browser:
+            return
+        self.browser = ProjectBrowser(self.config.projects, self.sidebar.add_projects,
+                                      self.reload_tree, self.reauthenticate)
+
+        def closed(_d):
+            self.browser = None
+
+        self.browser.connect("closed", closed)
+        self._update_browser()
+        self.browser.present(self)
 
     def ask_group(self, inst: Instance):
         dialogs.ask_group(self, inst, sorted(self.config.groups, key=str.lower),
@@ -500,12 +562,35 @@ class Window(Adw.ApplicationWindow):
                 for i in range(self.tab_view.get_n_pages())]
 
     def _on_close_request(self, _win):
-        self.shutdown_sessions()
-        return False
+        count = self.tab_view.get_n_pages()
+        if self._shut_down or not count:
+            self.shutdown_sessions()
+            return False
+        if self._close_dialog_open:
+            return True
+        self._close_dialog_open = True
+        dialog = Adw.AlertDialog(
+            heading="Hay 1 sesión abierta" if count == 1 else f"Hay {count} sesiones abiertas",
+            body="Al salir se cerrarán sus túneles y conexiones.")
+        dialog.add_response("cancel", "Cancelar")
+        dialog.add_response("quit", "Salir")
+        dialog.set_response_appearance("quit", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("quit")
+        dialog.set_close_response("cancel")
+
+        def on_response(_d, response):
+            self._close_dialog_open = False
+            if response == "quit":
+                self.shutdown_sessions()
+                self.close()
+
+        dialog.connect("response", on_response)
+        dialog.present(self)
+        return True
 
     def shutdown_sessions(self):
         """Cierra todas las sesiones y guarda cuáles había. Idempotente."""
-        if getattr(self, "_shut_down", False):
+        if self._shut_down:
             return
         self._shut_down = True
         if self._refresh_timer:
@@ -572,7 +657,7 @@ class Window(Adw.ApplicationWindow):
     def show_shortcuts(self):
         dialog = Adw.AlertDialog(heading="Atajos de teclado")
         group = Adw.PreferencesGroup()
-        for keys, text in (("Ctrl+N", "Añadir proyecto"), ("Ctrl+F", "Buscar VMs"),
+        for keys, text in (("Ctrl+N", "Añadir proyectos"), ("Ctrl+F", "Buscar"),
                            ("F5", "Actualizar la lista"), ("Ctrl+W", "Cerrar pestaña"),
                            ("F9", "Mostrar u ocultar la barra lateral"),
                            ("Ctrl+,", "Preferencias"),
@@ -590,7 +675,7 @@ class Window(Adw.ApplicationWindow):
     def show_about(self):
         Adw.AboutDialog(
             application_name="IAP Deck", application_icon="network-wired-symbolic",
-            version="0.2.0", license_type=Gtk.License.APACHE_2_0,
+            version="0.3.0", license_type=Gtk.License.APACHE_2_0,
             comments="Conexiones SSH y RDP a VMs de Google Cloud mediante IAP.",
             website="https://github.com/bgzhangg/iap-desktop-fedora",
         ).present(self)

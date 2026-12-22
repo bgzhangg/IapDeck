@@ -114,6 +114,18 @@ def describe_status_cmd(inst: Instance) -> list[str]:
             *_location(inst), "--format", "value(status)"]
 
 
+def list_projects_cmd() -> list[str]:
+    return ["gcloud", "projects", "list", "--format", "json"]
+
+
+def list_organizations_cmd() -> list[str]:
+    return ["gcloud", "organizations", "list", "--format", "json"]
+
+
+def describe_folder_cmd(folder: str) -> list[str]:
+    return ["gcloud", "resource-manager", "folders", "describe", folder, "--format", "json"]
+
+
 def list_accounts_cmd() -> list[str]:
     return ["gcloud", "auth", "list", "--format", "json"]
 

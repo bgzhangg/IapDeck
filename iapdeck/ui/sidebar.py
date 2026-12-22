@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gtk, Pango
 
 from ..commands import list_instances_cmd
 from ..config import Config
 from ..errors import is_auth_error
 from ..model import Instance, parse_instances
+from ..projects import CloudProject, CloudTree, build_groups
 from .async_util import run_command_async
 from .dialogs import confirm
 from .widgets import menu_button, status_dot
@@ -107,7 +108,13 @@ class SectionRow(Adw.ExpanderRow):
     """Base para filas desplegables con VMs (proyectos, grupos, favoritos)."""
 
     def __init__(self, title: str, expanded: bool = True):
-        super().__init__(title=title, expanded=expanded)
+        # Los títulos son nombres (de proyectos, de grupos), no marcado: pueden llevar «&».
+        super().__init__(use_markup=False, expanded=expanded)
+        self.set_title(title)
+        # Lo que eligió el usuario; la búsqueda despliega filas sin cambiarlo.
+        self.user_expanded = expanded
+        self.filtering = False
+        self.connect("notify::expanded", self._on_expanded)
         self.instance_rows: list[InstanceRow] = []
         self._placeholder: Adw.ActionRow | None = None
 
@@ -121,7 +128,7 @@ class SectionRow(Adw.ExpanderRow):
 
     def set_placeholder(self, text: str, error: bool = False, action=None):
         """`action` = (etiqueta, callback): añade un botón a la fila."""
-        self._placeholder = Adw.ActionRow(title=text, title_lines=4)
+        self._placeholder = Adw.ActionRow(use_markup=False, title=text, title_lines=4)
         if error:
             icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
             icon.add_css_class("warning")
@@ -140,22 +147,41 @@ class SectionRow(Adw.ExpanderRow):
         self.instance_rows.append(row)
         self.add_row(row)
 
-    def apply_filter(self, text: str):
+    def _on_expanded(self, *_a):
+        if not self.filtering:
+            self.user_expanded = self.get_expanded()
+            self.expansion_changed(self.user_expanded)
+
+    def expansion_changed(self, expanded: bool):
+        """El usuario plegó o desplegó la fila."""
+
+    def matches_title(self, text: str) -> bool:
+        return text in self.get_title().lower()
+
+    def apply_filter(self, text: str, show_all: bool = False) -> bool:
+        """Muestra solo las VMs que coinciden (todas si coincide el título o `show_all`)."""
+        self.filtering = bool(text)
+        everything = show_all or not text or self.matches_title(text)
         visible = 0
         for row in self.instance_rows:
-            show = row.matches(text)
+            show = everything or row.matches(text)
             row.set_visible(show)
             visible += show
-        self.set_visible(not text or visible > 0 or text in self.get_title().lower())
-        if text and visible:
+        self.set_visible(everything or visible > 0)
+        if not text:
+            self.set_expanded(self.user_expanded)
+        elif visible and not everything:
             self.set_expanded(True)
+        return self.get_visible()
 
 
 class ProjectRow(SectionRow):
     def __init__(self, project: str, sidebar: "Sidebar"):
-        super().__init__(project)
-        self.project = project
         self.sidebar = sidebar
+        self.project = project
+        self.display_name = project
+        self.status_text = ""
+        super().__init__(project, expanded=not sidebar.config.is_project_collapsed(project))
         self.instances: list[Instance] = []
         self.loading = False
 
@@ -171,13 +197,31 @@ class ProjectRow(SectionRow):
              {"destructive": True}),
         ], tooltip="Acciones del proyecto"))
 
+    def set_cloud_project(self, project: CloudProject):
+        """Nombre visible del proyecto, cuando se conoce."""
+        self.display_name = project.name
+        self.set_title(project.name)
+        self.set_status(self.status_text)
+
+    def set_status(self, text: str):
+        self.status_text = text
+        named = self.display_name != self.project
+        self.set_subtitle(" · ".join(p for p in (self.project if named else "", text) if p))
+
+    def expansion_changed(self, expanded: bool):
+        self.sidebar.config.set_project_collapsed(self.project, not expanded)
+        self.sidebar.config.save()
+
+    def matches_title(self, text: str) -> bool:
+        return text in self.display_name.lower() or text in self.project.lower()
+
     def load(self):
         if self.loading:
             return
         self.loading = True
         self.spinner.set_visible(True)
         if not self.instances:
-            self.set_subtitle("Cargando…")
+            self.set_status("Cargando…")
         run_command_async(list_instances_cmd(self.project), self._on_loaded)
 
     def _on_loaded(self, stdout, error):
@@ -189,12 +233,12 @@ class ProjectRow(SectionRow):
             self.instances = []
             self.clear()
             if is_auth_error(str(error)):
-                self.set_subtitle("Sesión de gcloud caducada")
+                self.set_status("Sesión de gcloud caducada")
                 self.set_placeholder("Hay que volver a iniciar sesión en gcloud", error=True,
                                      action=("Iniciar sesión", self.sidebar.host.reauthenticate))
                 self.sidebar.host.auth_expired(str(error))
             else:
-                self.set_subtitle("Error")
+                self.set_status("Error")
                 self.set_placeholder(str(error), error=True)
             self.sidebar.instances_changed(self.project, [])
             return
@@ -203,7 +247,7 @@ class ProjectRow(SectionRow):
         except ValueError as exc:
             self.instances = []
             self.clear()
-            self.set_subtitle("Error")
+            self.set_status("Error")
             self.set_placeholder(f"Respuesta inválida de gcloud: {exc}", error=True)
             return
         self.populate()
@@ -212,12 +256,73 @@ class ProjectRow(SectionRow):
     def populate(self):
         self.clear()
         running = sum(i.is_running for i in self.instances)
-        self.set_subtitle(f"{len(self.instances)} VMs · {running} en ejecución")
+        self.set_status(f"{len(self.instances)} VMs · {running} en ejecución")
         if not self.instances:
             self.set_placeholder("No hay VMs en este proyecto")
         for inst in self.instances:
             self.add_instance_row(InstanceRow(inst, self.sidebar))
-        self.apply_filter(self.sidebar.filter_text)
+        self.sidebar.filter_projects()
+
+
+class OrganizationSection(Gtk.Box):
+    """Una organización: cabecera que se pliega con un clic y sus proyectos."""
+
+    def __init__(self, group_id: str, title: str, count: int, sidebar: "Sidebar"):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.group_id = group_id
+        self.title = title
+        self.sidebar = sidebar
+        self.rows: list[ProjectRow] = []
+
+        self.arrow = Gtk.Image()
+        label = Gtk.Label(label=title, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.MIDDLE)
+        number = Gtk.Label(label=str(count))
+        number.add_css_class("dim-label")
+        head = Gtk.Box(spacing=8)
+        for widget in (self.arrow, label, number):
+            head.append(widget)
+        self.button = Gtk.Button(child=head, margin_start=12, margin_end=12)
+        self.button.add_css_class("flat")
+        self.button.add_css_class("org-header")
+        self.button.connect("clicked", lambda _b: self._toggle())
+        self.append(self.button)
+
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, margin_start=12,
+                                margin_end=12, margin_bottom=12, valign=Gtk.Align.START)
+        self.list.add_css_class("boxed-list")
+        self.revealer = Gtk.Revealer(child=self.list)
+        self.append(self.revealer)
+        self.update()
+
+    def add_row(self, row: ProjectRow):
+        self.rows.append(row)
+        self.list.append(row)
+
+    def release_rows(self):
+        for row in self.rows:
+            self.list.remove(row)
+        self.rows.clear()
+
+    def _toggle(self):
+        if self.sidebar.filter_text:
+            return  # mientras se busca, todo está desplegado
+        config = self.sidebar.config
+        config.set_group_collapsed(self.group_id, not config.is_group_collapsed(self.group_id))
+        config.save()
+        self.update()
+
+    def update(self):
+        opened = bool(self.sidebar.filter_text) or \
+            not self.sidebar.config.is_group_collapsed(self.group_id)
+        self.revealer.set_reveal_child(opened)
+        self.arrow.set_from_icon_name("pan-down-symbolic" if opened else "pan-end-symbolic")
+        self.button.set_tooltip_text("Plegar" if opened else "Desplegar")
+
+    def apply_filter(self, text: str):
+        whole = not text or text in self.title.lower()
+        shown = [row.apply_filter(text, show_all=whole) for row in self.rows]
+        self.set_visible(any(shown))
+        self.update()
 
 
 class Sidebar(Gtk.Box):
@@ -233,8 +338,10 @@ class Sidebar(Gtk.Box):
         self.project_rows: dict[str, ProjectRow] = {}
         self.section_rows: list[SectionRow] = []
         self._section_expanded: dict[str, bool] = {}
+        self.tree = CloudTree()
+        self.organizations: list[OrganizationSection] = []
 
-        self.search = Gtk.SearchEntry(placeholder_text="Buscar VMs…",
+        self.search = Gtk.SearchEntry(placeholder_text="Buscar organización, proyecto o VM…",
                                       margin_start=12, margin_end=12, margin_top=6,
                                       margin_bottom=6)
         self.search.connect("search-changed", self._on_search)
@@ -247,14 +354,14 @@ class Sidebar(Gtk.Box):
             return lb
 
         self.sections = boxed_list()
-        self.list = boxed_list()
+        self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
         self.empty = Adw.StatusPage(
             icon_name="folder-remote-symbolic", title="Sin proyectos",
-            description="Añade un proyecto de Google Cloud para ver sus VMs.",
+            description="Elige los proyectos de tus organizaciones que quieres tener a mano.",
             vexpand=True)
         self.empty.add_css_class("compact")
-        add = Gtk.Button(label="Añadir proyecto", halign=Gtk.Align.CENTER)
+        add = Gtk.Button(label="Añadir proyectos", halign=Gtk.Align.CENTER)
         add.add_css_class("pill")
         add.add_css_class("suggested-action")
         add.connect("clicked", lambda _b: host.add_project())
@@ -269,7 +376,7 @@ class Sidebar(Gtk.Box):
 
         for project in config.projects:
             self._add_row(project)
-        self._update_empty()
+        self._arrange()
         self.rebuild_sections(repopulate_projects=False)
 
     # --- proyectos ------------------------------------------------------------
@@ -281,26 +388,53 @@ class Sidebar(Gtk.Box):
     def _add_row(self, project: str):
         row = ProjectRow(project, self)
         self.project_rows[project] = row
-        self.list.append(row)
         row.load()
 
-    def add_project(self, project: str):
-        project = project.strip()
-        if not project or project in self.project_rows:
-            return
-        self.config.add_project(project)
-        self.config.save()
-        self._add_row(project)
+    def _arrange(self):
+        """Coloca cada proyecto en su organización."""
+        for section in self.organizations:
+            section.release_rows()
+            self.list.remove(section)
+        self.organizations.clear()
+        for group in build_groups(self.tree, list(self.project_rows)):
+            section = OrganizationSection(group.id, group.title, len(group.projects), self)
+            for project in group.projects:
+                row = self.project_rows[project.id]
+                row.set_cloud_project(project)
+                section.add_row(row)
+            self.organizations.append(section)
+            self.list.append(section)
         self._update_empty()
+        self.filter_projects()
+
+    def set_tree(self, tree: CloudTree):
+        self.tree = tree
+        self._arrange()
+
+    def set_all_collapsed(self, collapsed: bool):
+        for section in self.organizations:
+            self.config.set_group_collapsed(section.group_id, collapsed)
+            section.update()
+        self.config.save()
+
+    def add_projects(self, projects: list[str]):
+        new = [p.strip() for p in projects]
+        new = [p for p in dict.fromkeys(new) if p and p not in self.project_rows]
+        if not new:
+            return
+        for project in new:
+            self.config.add_project(project)
+            self._add_row(project)
+        self.config.save()
+        self._arrange()
 
     def remove_project(self, project: str):
-        row = self.project_rows.pop(project, None)
-        if row:
-            self.list.remove(row)
+        self.project_rows.pop(project, None)
         self.config.remove_project(project)
+        self.config.set_project_collapsed(project, False)
         self.config.save()
+        self._arrange()
         self.instances_changed(project, [])
-        self._update_empty()
 
     def refresh(self, project: str | None = None):
         for name, row in self.project_rows.items():
@@ -319,7 +453,7 @@ class Sidebar(Gtk.Box):
     # --- favoritos y grupos -------------------------------------------------------
     def _remember_expanded(self):
         for row in self.section_rows:
-            self._section_expanded[row.get_title()] = row.get_expanded()
+            self._section_expanded[row.get_title()] = row.user_expanded
 
     def rebuild_sections(self, repopulate_projects: bool = True):
         self._remember_expanded()
@@ -415,5 +549,10 @@ class Sidebar(Gtk.Box):
 
     def _on_search(self, entry):
         self.filter_text = entry.get_text().strip().lower()
-        for row in [*self.section_rows, *self.project_rows.values()]:
+        for row in self.section_rows:
             row.apply_filter(self.filter_text)
+        self.filter_projects()
+
+    def filter_projects(self):
+        for section in self.organizations:
+            section.apply_filter(self.filter_text)

@@ -77,6 +77,8 @@ IAPDECK_CONFIG=/tmp/iapdeck-prueba.json "build/IAP Deck.app/Contents/MacOS/IAP D
    - **Favoritos**: clic derecho en una VM → **Añadir a favoritos**. Aparecen arriba, en
      «Favoritos», con su proyecto, aunque el proyecto esté plegado. Se comparten con la versión
      de Linux (clave `favorites`).
+   - **Grupos**: clic derecho en una o varias VMs → **Añadir a un grupo**. En la cabecera del grupo,
+     ▶ conecta a todas las encendidas y ▦ abre las VMs Linux en mosaico. Un grupo sin VMs desaparece.
    - **Buscar** (⌘F): organización, proyecto (nombre o ID) o VM (nombre, IP, zona o proyecto)
      de los proyectos ya cargados.
 3. **Doble clic** en una VM (o clic derecho → Conectar):
@@ -89,10 +91,33 @@ IAPDECK_CONFIG=/tmp/iapdeck-prueba.json "build/IAP Deck.app/Contents/MacOS/IAP D
      borra del portapapeles, salvo que hayas copiado otra cosa. Conectar otra vez a la misma
      VM vuelve a su pestaña.
    - Si la VM está apagada, IAP Deck ofrece encenderla y conecta cuando arranca.
-4. Clic derecho en una VM: Encender, Apagar, Reiniciar y, en Windows, **Cambiar credenciales…**
-   (también para olvidar la contraseña guardada).
+4. Clic derecho en una VM: Encender, Apagar, Reiniciar y las herramientas de abajo.
 5. Cerrar una pestaña cierra su túnel o su conexión SSH. Al salir se pide confirmación si hay
    sesiones abiertas y se cierran todas.
+
+### Herramientas de cada VM (clic derecho)
+
+- **Abrir túnel a un puerto…**: PostgreSQL, MySQL, HTTP o el puerto que quieras, en un puerto
+  local fijo o uno libre.
+- **Ver puerto serie**: la salida de la consola serie, en vivo; útil si la VM no arranca.
+- Linux: **Subir archivos…** y **Descargar…** (SCP por IAP) y **Opciones de SSH…** (usuario y
+  clave propios).
+- Windows: **Opciones de RDP…** (pantalla completa, monitores, tamaño, escala, sonido, carpeta
+  compartida), **Restablecer contraseña…** (crea o restablece el usuario y la guarda en el
+  Llavero) y **Cambiar credenciales…** (también para olvidar la contraseña).
+- Con varias VMs Linux seleccionadas: **Abrir en mosaico**. En el mosaico, **Escribir en todas**
+  envía a todas lo que escribas en una; un marco rojo avisa de que está activo.
+
+La carpeta compartida por RDP se elige una vez en Windows App (Settings → General → Choose
+Folder): el archivo `.rdp` solo puede activarla o no.
+
+### Sesiones, actualización y avisos
+
+- Sin pestañas abiertas aparece **Conexión rápida**, con las sesiones de la última vez y tus
+  favoritas. En Preferencias se elige si restaurarlas siempre, preguntar o nunca.
+- Las VMs a la vista se actualizan solas cada 2 minutos (se cambia o desactiva en Preferencias).
+- Con la app en segundo plano, una notificación avisa cuando una VM que encendiste ya está lista
+  (con botón **Conectar**) o cuando se cae una sesión. macOS pide permiso la primera vez.
 
 Windows App no avisa cuando cierras su ventana: la pestaña RDP mantiene el túnel hasta que
 pulsas **Desconectar** o cierras la pestaña.
@@ -109,7 +134,7 @@ pulsas **Desconectar** o cierras la pestaña.
 | Pestaña siguiente / anterior | ⌃⇥ / ⌃⇧⇥ |
 | Mostrar/ocultar barra lateral | ⌃⌘S |
 | Plegar / desplegar todas las organizaciones | ⌃⌘← / ⌃⌘→ |
-| Preferencias (ruta de gcloud, tamaño de letra) | ⌘, |
+| Preferencias (gcloud, sesiones, actualización, letra) | ⌘, |
 
 ### Configuración y contraseñas
 
@@ -117,7 +142,8 @@ pulsas **Desconectar** o cierras la pestaña.
   que la versión de Linux (puedes copiar el `config.json` de Linux; las claves que la versión
   de Mac no usa se conservan). `projects` son los proyectos de la barra lateral y
   `favorites` las VMs favoritas. Los ajustes propios de Mac (ruta de gcloud, tamaño de letra,
-  proyectos desplegados en `expanded_projects`, organizaciones plegadas en `collapsed_groups`) van bajo la clave `macos` y los puertos RDP fijos bajo `rdp_ports`.
+  proyectos desplegados en `expanded_projects`, organizaciones plegadas en `collapsed_groups`,
+  VMs que comparten carpeta en `share_folder`) van bajo la clave `macos` y los puertos RDP fijos bajo `rdp_ports`.
 - Contraseñas RDP: solo en el Llavero, servicio `io.github.bgzhangg.IapDeck.rdp`. Nunca en
   la configuración, en el `.rdp` ni en la línea de comandos.
 - `gcloud` se busca en la ruta de Preferencias, `/opt/homebrew/bin`, `/usr/local/bin`,
@@ -129,6 +155,7 @@ pulsas **Desconectar** o cierras la pestaña.
 - `IAPDeckCore/` — paquete Swift sin interfaz (solo Foundation y Security): modelo de
   instancias, comandos de `gcloud`, archivo `.rdp`, configuración, túnel IAP, localizador de
   `gcloud`, Llavero. Tests con `IAPDeckCore/test.sh`.
-- `IAPDeck/` — la app (SwiftUI/AppKit): `AppModel`, barra lateral (`Sidebar/`) y pestañas (`Sessions/`).
+- `IAPDeck/` — la app (SwiftUI/AppKit): `AppModel`, barra lateral (`Sidebar/`),
+  pestañas (`Sessions/`) y herramientas de cada VM (`Tools/`).
 - `IAPDeckTests/` — tests de la app.
 - `Support/`, `scripts/build-app.sh`, `scripts/package.sh` — empaquetado del `.app` y del zip para compartir.

@@ -10,7 +10,7 @@ from .. import secrets
 from ..commands import rdp_args, rdp_cmd, tunnel_cmd
 from ..config import Config
 from ..model import Instance
-from ..tunnel import IapTunnel
+from ..tunnel import IapTunnel, port_open
 from .async_util import run_in_thread
 from .dialogs import ask_rdp_credentials
 from .session_view import SessionView
@@ -137,7 +137,9 @@ class RdpPage(Gtk.Box):
 
     def _start(self, attempt, username, password, domain):
         self._set_state("Abriendo túnel IAP…", busy=True)
-        run_in_thread(self.tunnel.start,
+        port = self.config.rdp_port(self.inst.key, lambda p: not port_open(p))
+        self.config.save()
+        run_in_thread(lambda: self.tunnel.start_preferring(port),
                       lambda port, err: self._on_tunnel(attempt, port, err, username, password, domain))
 
     def _on_tunnel(self, attempt, port, error, username, password, domain):

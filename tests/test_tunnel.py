@@ -74,3 +74,27 @@ def test_local_port_in_use_is_rejected():
     with pytest.raises(TunnelError, match="en uso"):
         t.start(timeout=5, local_port=busy)
     srv.close()
+
+
+def test_start_preferring_falls_back_when_port_is_busy():
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        taken = busy.getsockname()[1]
+        t = IapTunnel(lambda port: [sys.executable, "-m", "http.server", str(port),
+                                    "--bind", "127.0.0.1"])
+        try:
+            port = t.start_preferring(taken, timeout=15)
+            assert port != taken
+        finally:
+            t.stop()
+
+
+def test_start_preferring_uses_the_port_when_free():
+    wanted = free_port()
+    t = IapTunnel(lambda port: [sys.executable, "-m", "http.server", str(port),
+                                "--bind", "127.0.0.1"])
+    try:
+        assert t.start_preferring(wanted, timeout=15) == wanted
+    finally:
+        t.stop()

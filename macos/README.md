@@ -32,6 +32,18 @@ open "build/IAP Deck.app"
 (ad hoc). Puedes copiarla a `/Aplicaciones`. También puedes abrir `macos/Package.swift` en Xcode
 y ejecutar el esquema **IAPDeck**.
 
+### Paquete para compartir
+
+```bash
+scripts/package.sh
+```
+
+Genera `dist/IAP-Deck-<versión>-macOS.zip`: la app universal (Apple Silicon e Intel) con
+[`LEEME.txt`](Support/LEEME.txt), que explica cómo instalarla. `dist/` no se guarda en git.
+La firma es ad hoc, sin certificado de Apple, así que en otro Mac hay que permitirla la primera
+vez en Ajustes del Sistema → Privacidad y seguridad → **Abrir igualmente**. La versión sale de
+`CFBundleShortVersionString` en `Support/Info.plist`.
+
 Tests (núcleo y app):
 
 ```bash
@@ -119,4 +131,4 @@ pulsas **Desconectar** o cierras la pestaña.
   `gcloud`, Llavero. Tests con `IAPDeckCore/test.sh`.
 - `IAPDeck/` — la app (SwiftUI/AppKit): `AppModel`, barra lateral (`Sidebar/`) y pestañas (`Sessions/`).
 - `IAPDeckTests/` — tests de la app.
-- `Support/Info.plist`, `scripts/build-app.sh` — empaquetado del `.app`.
+- `Support/`, `scripts/build-app.sh`, `scripts/package.sh` — empaquetado del `.app` y del zip para compartir.

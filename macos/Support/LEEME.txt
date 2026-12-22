@@ -1,0 +1,40 @@
+IAP Deck para macOS
+===================
+
+Conecta por SSH y RDP a las VMs de Google Cloud a través de IAP.
+Funciona en Macs con Apple Silicon e Intel, con macOS 14 (Sonoma) o posterior.
+
+
+INSTALAR
+
+1. Arrastra «IAP Deck» a la carpeta Aplicaciones y ábrela desde allí.
+2. La primera vez macOS la bloquea, porque la app no está firmada con un
+   certificado de Apple. Para permitirla:
+   - Cierra el aviso con «OK» (no la muevas a la Papelera).
+   - Abre Ajustes del Sistema > Privacidad y seguridad, baja hasta
+     «Seguridad» y pulsa «Abrir igualmente» junto a IAP Deck.
+   - Confirma con tu contraseña. Solo hace falta una vez.
+   Hazlo solo si has recibido este archivo de alguien de confianza.
+   En un Mac gestionado por tu empresa puede que esté desactivado.
+
+
+LO QUE NECESITAS ADEMÁS
+
+- Google Cloud CLI (gcloud):
+  https://cloud.google.com/sdk/docs/install
+  o con Homebrew:  brew install --cask gcloud-cli
+- Windows App, de Microsoft, solo para VMs Windows:
+  https://apps.apple.com/app/id1295203466
+- En Google Cloud, tu cuenta necesita el rol «IAP-secured Tunnel User» y
+  permisos para ver las VMs del proyecto.
+
+
+EMPEZAR
+
+1. En el menú de cuenta (arriba a la izquierda), «Añadir otra cuenta…»
+   para iniciar sesión con tu cuenta de Google.
+2. Pulsa ⌘N y elige los proyectos que quieras tener a mano.
+3. Doble clic en una VM: Linux abre una terminal SSH; Windows abre Windows App.
+
+Cada persona usa su propia cuenta: este paquete no incluye cuentas,
+proyectos ni contraseñas.

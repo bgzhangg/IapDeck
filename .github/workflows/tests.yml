@@ -1,0 +1,48 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    timeout-minutes: 15
+    steps:
+      - name: Dependencias
+        run: >
+          dnf install -y --setopt=install_weak_deps=False git python3-gobject gobject-introspection python3-cairo
+          gtk4 libadwaita vte291-gtk4 libsecret adwaita-icon-theme python3-pytest
+          xorg-x11-server-Xvfb dbus-daemon desktop-file-utils appstream
+      - uses: actions/checkout@v4
+      - name: Tests, con la interfaz en una pantalla virtual
+        env:
+          GSK_RENDERER: cairo
+          GTK_A11Y: none
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" python3 -m pytest -q tests
+      - name: Archivos del escritorio
+        run: |
+          desktop-file-validate data/io.github.bgzhangg.IapDeck.desktop
+          appstreamcli validate --no-net data/io.github.bgzhangg.IapDeck.metainfo.xml
+
+  macos:
+    name: Mac
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: macos/test.sh
+      - name: Compilar la app
+        run: macos/scripts/build-app.sh

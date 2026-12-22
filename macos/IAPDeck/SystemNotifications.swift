@@ -5,8 +5,8 @@ import UserNotifications
 /// Notificaciones del sistema. El permiso se pide la primera vez que hay algo que avisar.
 @MainActor
 final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
-    private static let connectCategory = "vm-lista"
-    private static let connectAction = "conectar"
+    private nonisolated static let connectCategory = "vm-lista"
+    private nonisolated static let connectAction = "conectar"
 
     var onConnect: ((Instance) -> Void)?
     private var pending: [String: Instance] = [:]

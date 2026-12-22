@@ -14,8 +14,9 @@ private let win2 = Instance(project: "p1", zone: "z", name: "win2", status: "RUN
 private func ok(_ out: String = "", _ err: String = "") -> ProcessResult { ProcessResult(status: 0, stdout: out, stderr: err) }
 private func fail(_ err: String) -> ProcessResult { ProcessResult(status: 1, stdout: "", stderr: err) }
 
-/// Espera a que se cumpla una condición (procesos reales), como mucho `seconds`.
-@MainActor private func eventually(_ seconds: Double = 8, _ condition: () -> Bool) async -> Bool {
+/// Espera a que se cumpla una condición, como mucho `seconds`. El margen es amplio porque los
+/// tests comparten el hilo principal: en una máquina lenta, otro puede ocuparlo varios segundos.
+@MainActor private func eventually(_ seconds: Double = 30, _ condition: () -> Bool) async -> Bool {
     let end = Date().addingTimeInterval(seconds)
     while Date() < end {
         if condition() { return true }
@@ -258,7 +259,7 @@ private func fail(_ err: String) -> ProcessResult { ProcessResult(status: 1, std
         model.noticeDuration = 0.05
         model.addNotice("a")
         model.addNotice("b", kind: .error)
-        #expect(await eventually(2) { model.notices.map(\.text) == ["b"] })
+        #expect(await eventually { model.notices.map(\.text) == ["b"] })
     }
 
     // MARK: Restaurar y actualizar

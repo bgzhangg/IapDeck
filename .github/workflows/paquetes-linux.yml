@@ -1,0 +1,73 @@
+name: Paquetes de Linux
+
+# Compila el RPM y el Flatpak. Se descargan de la página de la ejecución (Artifacts).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [build-aux/**, data/**, meson.build, .github/workflows/paquetes-linux.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paquetes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rpm:
+    name: RPM
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    timeout-minutes: 15
+    steps:
+      - name: Herramientas
+        run: >
+          dnf install -y --setopt=install_weak_deps=False git rpm-build meson python3-devel desktop-file-utils
+          appstream /usr/bin/gtk4-update-icon-cache
+      - uses: actions/checkout@v7
+      - run: build-aux/rpm/build.sh
+      - name: Instalarlo
+        run: |
+          dnf install -y dist/*.rpm
+          python3 -c 'import sys; sys.path.insert(0, "/usr/share/iapdeck"); import iapdeck.main; print(iapdeck.__version__)'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak x86_64
+    runs-on: ubuntu-latest
+    container:
+      image: registry.fedoraproject.org/fedora:45
+      options: --privileged  # flatpak-builder crea su propio sandbox
+    timeout-minutes: 60
+    env:
+      ID: io.github.bgzhangg.IapDeck
+      FLATHUB: https://dl.flathub.org/repo/flathub.flatpakrepo
+    steps:
+      - name: Herramientas
+        run: dnf install -y --setopt=install_weak_deps=False git flatpak flatpak-builder dbus-daemon
+      - uses: actions/checkout@v7
+      - name: Compilar
+        run: |
+          flatpak remote-add --if-not-exists flathub "$FLATHUB"
+          flatpak-builder --disable-rofiles-fuse --install-deps-from=flathub --force-clean --repo=repo \
+            flatpak-build "build-aux/flatpak/$ID.yml"
+      - name: Empaquetar
+        run: |
+          VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' iapdeck/__init__.py)"
+          mkdir -p dist
+          flatpak build-bundle repo "dist/IAP-Deck-$VERSION-x86_64.flatpak" "$ID" --runtime-repo="$FLATHUB"
+          ls -la dist
+      - name: Instalarlo
+        run: |
+          flatpak install -y --noninteractive dist/*.flatpak
+          for c in gcloud xfreerdp; do dbus-run-session -- flatpak run --command=$c "$ID" --version; done
+          dbus-run-session -- flatpak run --command=python3 "$ID" -c 'import sys; sys.path.insert(0, "/app/share/iapdeck"); import iapdeck.main; print(iapdeck.__version__)'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error

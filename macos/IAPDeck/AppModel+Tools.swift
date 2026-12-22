@@ -32,6 +32,7 @@ public struct Notice: Identifiable, Equatable {
     public enum Action: Equatable {
         case connect(Instance)
         case reveal(URL)
+        case show(ToolSheet)
     }
 
     public let id = UUID()
@@ -48,6 +49,8 @@ extension AppModel {
     public func addNotice(_ text: String, kind: Notice.Kind = .info, action: Notice.Action? = nil) -> UUID {
         let notice = Notice(text: text, kind: kind, action: action)
         notices.append(notice)
+        // Los que llevan algo que solo se puede ver ahí no caducan.
+        if case .show? = action { return notice.id }
         if kind == .info {
             // Con un botón que pulsar se deja más tiempo.
             let seconds = action == nil ? noticeDuration : noticeDuration * 3
@@ -134,14 +137,16 @@ extension AppModel {
 
     public func upload(_ urls: [URL], to inst: Instance, remoteDir: String) async {
         let what = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) elementos"
-        await transfer(Commands.scpUpload(inst, localPaths: urls.map(\.path), remoteDir: remoteDir),
+        await transfer(Commands.scpUpload(inst, localPaths: urls.map(\.path), remoteDir: remoteDir,
+                                          config.sshSettings(inst.key)),
                        progress: "Subiendo \(what) a \(inst.name)…",
                        done: "Subida completada: \(what) está en \(inst.name):\(remoteDir)",
                        failure: "No se pudo subir \(what) a \(inst.name)", action: nil)
     }
 
     public func download(_ remotePath: String, from inst: Instance, to folder: URL) async {
-        await transfer(Commands.scpDownload(inst, remotePath: remotePath, localDir: folder.path),
+        await transfer(Commands.scpDownload(inst, remotePath: remotePath, localDir: folder.path,
+                                            config.sshSettings(inst.key)),
                        progress: "Descargando \(remotePath) de \(inst.name)…",
                        done: "Descargado en \(folder.lastPathComponent)",
                        failure: "No se pudo descargar \(remotePath) de \(inst.name)", action: .reveal(folder))
@@ -179,7 +184,13 @@ extension AppModel {
         config.setRdpUser(inst.key, .init(username: new.username, domain: ""))
         saveConfig()
         let saved = (try? keychain.store(key: inst.key, password: new.password)) != nil
-        toolSheet = .newPassword(inst, username: new.username, password: new.password, saved: saved)
+        let sheet = ToolSheet.newPassword(inst, username: new.username, password: new.password, saved: saved)
+        if toolSheet == nil, pendingCredentials == nil, !showAddProject {
+            toolSheet = sheet
+        } else {
+            // No quitar la hoja en la que el usuario está escribiendo.
+            addNotice("La contraseña nueva de \(inst.name) está lista.", action: .show(sheet))
+        }
     }
 
     // MARK: Opciones por VM

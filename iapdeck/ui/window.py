@@ -12,6 +12,7 @@ from ..commands import (describe_status_cmd, instance_action_cmd, list_accounts_
 from ..config import Config
 from ..errors import is_auth_error
 from ..model import Instance
+from ..processes import terminate_all
 from ..projects import CloudTree, load_tree
 from .async_util import run_command, run_command_async, run_in_thread
 from . import dialogs
@@ -33,12 +34,25 @@ ACTION_TEXT = {
 }
 
 
+def quit_warning(sessions: int, operations: int) -> tuple[str, str]:
+    """Título y texto de la confirmación al salir."""
+    parts, lines = [], []
+    if sessions:
+        parts.append("1 sesión abierta" if sessions == 1 else f"{sessions} sesiones abiertas")
+        lines.append("Al salir se cerrarán sus túneles y conexiones.")
+    if operations:
+        parts.append("1 operación en curso" if operations == 1 else f"{operations} operaciones en curso")
+        lines.append("Las transferencias y demás operaciones en curso se cortarán a medias.")
+    return "Hay " + " y ".join(parts), " ".join(lines)
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, config: Config):
         super().__init__(application=app, title="IAP Deck", default_width=1280,
                          default_height=800)
         self.config = config
         self._shut_down = False
+        self._operations = 0  # transferencias y demás operaciones que se cortarían al salir
         self._tree_load = 0
         self._tree_loading = False
         self._tree_error: str | None = None
@@ -261,7 +275,7 @@ class Window(Adw.ApplicationWindow):
             self.toast(f"Usando la cuenta {account}")
             self.cloud_tree = CloudTree()  # lo que veía la cuenta anterior ya no vale
             self.check_account()
-            self.refresh_all()
+            self.account_changed()
 
         run_command_async(set_account_cmd(account), done)
 
@@ -281,7 +295,7 @@ class Window(Adw.ApplicationWindow):
             if connected:
                 return
             self.check_account()
-            self.refresh_all()
+            self.account_changed()
             if p.exit_code == 0:
                 # Inicio de sesión correcto: no hace falta dejar la pestaña abierta.
                 tab = self.tab_view.get_page(p)
@@ -302,6 +316,10 @@ class Window(Adw.ApplicationWindow):
         self.banner.set_revealed(True)
 
     # --- proyectos y VMs ----------------------------------------------------------
+    def account_changed(self):
+        self.sidebar.account_changed()
+        self.reload_tree()
+
     def refresh_all(self):
         self.sidebar.refresh()
         self.reload_tree()
@@ -378,7 +396,8 @@ class Window(Adw.ApplicationWindow):
                              f"{len(paths)} elemento(s). ¿En qué carpeta de la VM?",
                              "Carpeta remota", "~/", "Subir",
                              lambda remote: self._transfer(
-                                 scp_upload_cmd(inst, paths, remote),
+                                 scp_upload_cmd(inst, paths, remote,
+                                                **self.config.ssh_settings(inst.key)),
                                  f"Subiendo {len(paths)} elemento(s) a {inst.name}…",
                                  f"Subida a {inst.name}:{remote} completada"))
 
@@ -394,7 +413,8 @@ class Window(Adw.ApplicationWindow):
                 except GLib.Error:
                     return
                 if folder and folder.get_path():
-                    self._transfer(scp_download_cmd(inst, remote, folder.get_path()),
+                    self._transfer(scp_download_cmd(inst, remote, folder.get_path(),
+                                                    **self.config.ssh_settings(inst.key)),
                                    f"Descargando {remote} de {inst.name}…",
                                    f"Descargado en {folder.get_path()}")
 
@@ -406,8 +426,10 @@ class Window(Adw.ApplicationWindow):
 
     def _transfer(self, cmd: list[str], progress: str, done_text: str):
         self.toast(progress)
+        self._operations += 1
 
         def done(_out, err):
+            self._operations -= 1
             if err:
                 self.toast(f"Error en la transferencia: {err}")
             else:
@@ -434,8 +456,10 @@ class Window(Adw.ApplicationWindow):
 
         def chosen(user):
             self.toast(f"Restableciendo la contraseña de {user} en {inst.name}…")
+            self._operations += 1
 
             def done(out, err):
+                self._operations -= 1
                 if err:
                     self.toast(f"No se pudo restablecer la contraseña: {err}")
                     return
@@ -511,6 +535,11 @@ class Window(Adw.ApplicationWindow):
                     "Encender", lambda: self.instance_action(inst, "start"))
             return
         if inst.is_windows:
+            # Una sola pestaña por VM: comparten el puerto local fijo.
+            for open_page in self._pages():
+                if isinstance(open_page, RdpPage) and open_page.inst.key == inst.key:
+                    self.tab_view.set_selected_page(self.tab_view.get_page(open_page))
+                    return
             page = RdpPage(inst, self.config)
             icon = "computer-symbolic"
         else:
@@ -563,15 +592,14 @@ class Window(Adw.ApplicationWindow):
 
     def _on_close_request(self, _win):
         count = self.tab_view.get_n_pages()
-        if self._shut_down or not count:
+        if self._shut_down or not (count or self._operations):
             self.shutdown_sessions()
             return False
         if self._close_dialog_open:
             return True
         self._close_dialog_open = True
-        dialog = Adw.AlertDialog(
-            heading="Hay 1 sesión abierta" if count == 1 else f"Hay {count} sesiones abiertas",
-            body="Al salir se cerrarán sus túneles y conexiones.")
+        heading, body = quit_warning(count, self._operations)
+        dialog = Adw.AlertDialog(heading=heading, body=body)
         dialog.add_response("cancel", "Cancelar")
         dialog.add_response("quit", "Salir")
         dialog.set_response_appearance("quit", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -603,6 +631,7 @@ class Window(Adw.ApplicationWindow):
                 page.close()
             except Exception:  # noqa: BLE001
                 pass
+        terminate_all()
         try:
             self.config.set_last_sessions(sessions)
             self.config.save()

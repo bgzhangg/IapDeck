@@ -39,6 +39,7 @@ private func fail(_ err: String) -> ProcessResult { ProcessResult(status: 1, std
     state.loaded = true
     model.projectStates["p1"] = state
     model.pollInterval = 0.01
+    model.terminateProcesses = {}
     return model
 }
 
@@ -283,6 +284,86 @@ private func fail(_ err: String) -> ProcessResult { ProcessResult(status: 1, std
         #expect(model.notices.count == 1)
         model.setRestoreSessions(.never)
         #expect(model.restorableSessions.isEmpty)
+    }
+
+    @Test func testClosingTwiceStillClosesLaterSessions() {
+        let model = makeModel()
+        var terminated = 0
+        model.terminateProcesses = { terminated += 1 }
+        model.show(Session(instance: web, kind: .ssh))
+        model.shutdown()
+        // Se cerró la ventana con los Ajustes abiertos y luego se volvió a abrir.
+        model.show(Session(instance: api, kind: .ssh))
+        model.shutdown()
+        #expect(model.sessions.isEmpty)
+        #expect(Config.load(from: model.config.url).lastSessions.map(\.name) == ["api"])
+        #expect(terminated == 2)
+    }
+
+    @Test func testAutoRestoreWaitsForGcloudAndIsNotLost() async {
+        let model = makeModel { $0.restoreSessions = .always; $0.setLastSessions([web]) }
+        model.gcloud = nil
+        model.locator = { _ in nil }
+        await model.locateGcloud()
+        #expect(model.sessions.isEmpty)
+        model.shutdown()
+        #expect(Config.load(from: model.config.url).lastSessions.map(\.name) == ["web"], "sin restaurar no se pierden")
+        model.locator = { _ in GcloudEnvironment(gcloudPath: "/fake/gcloud", environment: [:]) }
+        await model.locateGcloud()
+        #expect(model.sessions.map(\.title) == ["web"])
+        await model.locateGcloud()
+        #expect(model.sessions.count == 1)
+    }
+
+    @Test func testStartAndConnectDuringAnotherReload() async {
+        let runner = FakeRunner()
+        let model = makeModel(runner)
+        model.projectStates["p1"]?.isLoading = true // actualización automática en curso
+        await model.startAndConnect(off)
+        #expect(model.alertMessage == nil)
+        #expect(model.sessions.map(\.title) == ["off"])
+    }
+
+    @Test func testNewPasswordDoesNotReplaceOpenSheet() async {
+        let runner = FakeRunner()
+        runner.responses["compute reset-windows-password"] = ok(#"{"username": "ana", "password": "x"}"#)
+        let vm = Instance(project: "p1", zone: "z", name: "reset-\(UUID().uuidString)", status: "RUNNING", os: .windows)
+        let model = makeModel(runner)
+        model.noticeDuration = 0.01
+        defer { model.forgetPassword(for: vm) }
+        model.toolSheet = .tunnel(web)
+        await model.resetWindowsPassword(vm, username: "ana")
+        #expect(model.toolSheet == .tunnel(web))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(model.notices.map(\.action) == [.show(.newPassword(vm, username: "ana", password: "x", saved: true))], "no caduca")
+    }
+
+    @Test func testRecreatedGroupStartsOpen() {
+        let model = makeModel()
+        model.addToGroup("G", [web])
+        model.setGroupCollapsed("vmgroup:G", true)
+        model.removeFromGroup("G", keys: [web.key])
+        model.addToGroup("G", [web])
+        #expect(!model.isGroupCollapsed("vmgroup:G"))
+        #expect(model.config.collapsedGroups.isEmpty)
+    }
+
+    @Test func testTransferUsesSshOptionsAndCountsAsOperation() async {
+        let runner = FakeRunner()
+        let model = makeModel(runner) { $0.setSshSettings(web.key, SshSettings(user: "deploy", keyFile: "/k")) }
+        let during = Box(0)
+        runner.hook = { _ in await MainActor.run { during.value = model.runningOperations } }
+        await model.upload([URL(fileURLWithPath: "/x")], to: web, remoteDir: "~/")
+        #expect(runner.calls("compute scp").last?.contains("deploy@web:~/") == true)
+        #expect(during.value == 1)
+        #expect(model.runningOperations == 0)
+    }
+
+    @Test func testQuitWarning() {
+        #expect(QuitWarning(sessions: 0, operations: 0) == nil)
+        #expect(QuitWarning(sessions: 1, operations: 0)?.title == "Hay 1 sesión abierta")
+        #expect(QuitWarning(sessions: 2, operations: 1)?.title == "Hay 2 sesiones abiertas y 1 operación en curso")
+        #expect(QuitWarning(sessions: 0, operations: 2)?.detail.contains("túneles") == false)
     }
 
     @Test func testAutoRefresh() async {

@@ -159,3 +159,12 @@ def test_parse_accounts():
     out = '[{"account": "a@x.com", "status": "ACTIVE"}, {"account": "b@y.com", "status": ""}]'
     assert c.parse_accounts(out) == (["a@x.com", "b@y.com"], "a@x.com")
     assert c.parse_accounts("[]") == ([], None)
+
+
+def test_scp_uses_ssh_options():
+    vm = Instance("p", "z", "web", "RUNNING", "linux")
+    tail = ["--zone", "z", "--project", "p", "--tunnel-through-iap", "--ssh-key-file", "/k"]
+    assert c.scp_upload_cmd(vm, ["/a"], "~/", user="ana", key_file="/k") == [
+        "gcloud", "compute", "scp", "--recurse", "/a", "ana@web:~/", *tail]
+    assert c.scp_download_cmd(vm, "x", "/tmp", user="ana", key_file="/k") == [
+        "gcloud", "compute", "scp", "--recurse", "ana@web:x", "/tmp", *tail]

@@ -38,6 +38,11 @@ struct NoticesView: View {
                     NSWorkspace.shared.open(url)
                     model.dismissNotice(notice.id)
                 }
+            case .show(let sheet)?:
+                Button("Ver contraseña") {
+                    model.toolSheet = sheet
+                    model.dismissNotice(notice.id)
+                }
             case nil: EmptyView()
             }
             if notice.kind != .progress {

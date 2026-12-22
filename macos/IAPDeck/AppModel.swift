@@ -106,6 +106,9 @@ public final class AppModel {
     @ObservationIgnored var autoRefreshUnit: TimeInterval = 60
     @ObservationIgnored var noticeDuration: TimeInterval = 6
     @ObservationIgnored private var didShutDown = false
+    /// Falta restaurar las sesiones de la última vez (modo «Siempre»): hasta entonces no se pierden.
+    @ObservationIgnored private var autoRestorePending: Bool
+    @ObservationIgnored var terminateProcesses: () -> Void = { RunningProcesses.shared.terminateAll() }
     /// Notificación del sistema (título, texto y VM a la que ofrecer conectarse). La pone AppDelegate.
     @ObservationIgnored var systemNotifier: ((String, String, Instance?) -> Void)?
     @ObservationIgnored var isAppActive: () -> Bool = { true }
@@ -113,7 +116,10 @@ public final class AppModel {
     public init(config: Config,
                 gcloud: GcloudEnvironment?,
                 keychain: Keychain = Keychain(),
-                runner: @escaping ProcessRunnerFunction = { await runProcess($0, environment: $1) },
+                runner: @escaping ProcessRunnerFunction = {
+                    // Una copia de archivos puede tardar lo que haga falta; el resto, no.
+                    await runProcess($0, environment: $1, timeout: $0.contains("scp") ? nil : 180)
+                },
                 sessionFactory: ((Instance, SessionKind) -> Session)? = nil) {
         self.config = config
         self.gcloud = gcloud
@@ -124,6 +130,7 @@ public final class AppModel {
         self.favorites = config.favorites
         self.collapsedGroups = Set(config.collapsedGroups)
         self.lastSessions = config.lastSessions
+        self.autoRestorePending = config.restoreSessions == .always && !config.lastSessions.isEmpty
         rebuildGroups()
         syncVMGroups()
     }
@@ -141,6 +148,10 @@ public final class AppModel {
         if let found {
             gcloud = found
             await reloadAll()
+            if autoRestorePending {
+                autoRestorePending = false
+                await restoreSessions()
+            }
         } else if let current = gcloud {
             let where_ = preferred.map { " en \($0)" } ?? ""
             alertMessage = "No se encontró gcloud\(where_). Se sigue usando \(current.gcloudPath)."
@@ -278,9 +289,15 @@ public final class AppModel {
     public func refreshInstances() async {
         let shortcuts = favorites + vmGroups.flatMap(\.keys)
         let wanted = expandedProjects.union(shortcuts.compactMap(Self.project(ofKey:)))
+        await forEachProject(wanted.intersection(config.projects).sorted()) { await self.reload(project: $0) }
+    }
+
+    /// Como mucho 6 a la vez: cada una es un proceso de gcloud, que no es ligero.
+    private func forEachProject(_ projects: [String], _ body: @escaping @MainActor (String) async -> Void) async {
         await withTaskGroup(of: Void.self) { group in
-            for p in wanted.intersection(config.projects).sorted() {
-                group.addTask { await self.reload(project: p) }
+            for (index, project) in projects.enumerated() {
+                if index >= 6 { await group.next() }
+                group.addTask { await body(project) }
             }
         }
     }
@@ -381,9 +398,7 @@ public final class AppModel {
         new.forEach { markExpanded($0, true) }
         saveConfig()
         rebuildGroups()
-        await withTaskGroup(of: Void.self) { group in
-            for p in new { group.addTask { await self.loadIfNeeded(p) } }
-        }
+        await forEachProject(new) { await self.loadIfNeeded($0) }
     }
 
     public func isAdded(_ project: String) -> Bool { config.projects.contains(project) }
@@ -507,6 +522,8 @@ public final class AppModel {
                 break
             }
         }
+        // Si ya se estaba recargando, `reload` no hace nada y quedaría el estado intermedio.
+        if reached { setStatus(of: inst, to: target) }
         await reload(project: inst.project)
         if action == .start, reached, announce {
             let ready = instance(forKey: inst.key) ?? inst.withStatus("RUNNING")
@@ -565,6 +582,7 @@ public final class AppModel {
     }
 
     func show(_ session: Session) {
+        didShutDown = false // la ventana se volvió a abrir después de cerrarla
         sessions.append(session)
         selectedSessionID = session.id
     }
@@ -614,14 +632,21 @@ public final class AppModel {
         selectedSessionID = nil
     }
 
-    /// Al salir: recuerda las sesiones SSH y RDP abiertas y cierra todo. Se puede llamar varias veces.
+    /// Transferencias y demás operaciones en curso que se cortarían al salir.
+    public var runningOperations: Int { notices.filter { $0.kind == .progress }.count }
+
+    /// Al salir: recuerda las sesiones SSH y RDP abiertas y cierra todo. Se puede llamar varias
+    /// veces: las siguientes no borran lo que se guardó en la primera.
     public func shutdown() {
-        guard !didShutDown else { return }
-        didShutDown = true
         autoRefreshTask?.cancel()
-        config.setLastSessions(sessions.compactMap { $0.kind == .ssh || $0.kind == .rdp ? $0.instance : nil })
-        try? config.save()
+        if !didShutDown {
+            didShutDown = true
+            let open = sessions.compactMap { $0.kind == .ssh || $0.kind == .rdp ? $0.instance : nil }
+            config.setLastSessions((autoRestorePending ? lastSessions : []) + open)
+            try? config.save()
+        }
         closeAll()
+        terminateProcesses()
     }
 
     public func selectNextSession() { moveSelection(by: 1) }

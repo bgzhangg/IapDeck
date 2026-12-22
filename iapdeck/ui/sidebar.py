@@ -184,6 +184,7 @@ class ProjectRow(SectionRow):
         super().__init__(project, expanded=not sidebar.config.is_project_collapsed(project))
         self.instances: list[Instance] = []
         self.loading = False
+        self._generation = 0  # las respuestas de una cuenta anterior se descartan
 
         self.spinner = Adw.Spinner(visible=False)
         self.add_suffix(self.spinner)
@@ -222,9 +223,19 @@ class ProjectRow(SectionRow):
         self.spinner.set_visible(True)
         if not self.instances:
             self.set_status("Cargando…")
-        run_command_async(list_instances_cmd(self.project), self._on_loaded)
+        generation = self._generation
+        run_command_async(list_instances_cmd(self.project),
+                          lambda out, err: self._on_loaded(generation, out, err))
 
-    def _on_loaded(self, stdout, error):
+    def reload_for_new_account(self):
+        """Carga de nuevo aunque haya otra carga en curso, que era de la cuenta anterior."""
+        self._generation += 1
+        self.loading = False
+        self.load()
+
+    def _on_loaded(self, generation, stdout, error):
+        if generation != self._generation:
+            return
         self.loading = False
         if self.sidebar.project_rows.get(self.project) is not self:
             return  # el proyecto se quitó mientras cargaba
@@ -440,6 +451,10 @@ class Sidebar(Gtk.Box):
         for name, row in self.project_rows.items():
             if project is None or name == project:
                 row.load()
+
+    def account_changed(self):
+        for row in self.project_rows.values():
+            row.reload_for_new_account()
 
     def instances_changed(self, project: str, instances: list[Instance]):
         self.instances = {k: v for k, v in self.instances.items() if v.project != project}

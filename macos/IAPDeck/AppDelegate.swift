@@ -23,7 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await model.locateGcloud()
-            if model.config.restoreSessions == .always { await model.restoreSessions() }
             model.scheduleAutoRefresh()
         }
     }
@@ -47,17 +46,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func confirmCloseWindow() -> Bool {
         guard confirmClosingSessions() else { return false }
         model.shutdown()
+        // Con los Ajustes abiertos, la app no se cerraría sola al cerrar esta ventana.
+        DispatchQueue.main.async { NSApp.terminate(nil) }
         return true
     }
 
     private func confirmClosingSessions() -> Bool {
-        let count = model.sessions.count
-        guard count > 0 else { return true }
+        guard let warning = QuitWarning(sessions: model.sessions.count, operations: model.runningOperations) else { return true }
         let alert = NSAlert()
-        alert.messageText = count == 1 ? "Hay 1 sesión abierta" : "Hay \(count) sesiones abiertas"
-        alert.informativeText = "Al salir se cerrarán sus túneles y conexiones."
+        alert.messageText = warning.title
+        alert.informativeText = warning.detail
         alert.addButton(withTitle: "Salir")
         alert.addButton(withTitle: "Cancelar")
         return alert.runModal() == .alertFirstButtonReturn
+    }
+}
+
+/// Texto de la confirmación al salir; nil si no hay nada que se vaya a cortar.
+struct QuitWarning: Equatable {
+    let title: String
+    let detail: String
+
+    init?(sessions: Int, operations: Int) {
+        guard sessions + operations > 0 else { return nil }
+        var parts: [String] = []
+        if sessions > 0 { parts.append(sessions == 1 ? "1 sesión abierta" : "\(sessions) sesiones abiertas") }
+        if operations > 0 { parts.append(operations == 1 ? "1 operación en curso" : "\(operations) operaciones en curso") }
+        title = "Hay " + parts.joined(separator: " y ")
+        var lines: [String] = []
+        if sessions > 0 { lines.append("Al salir se cerrarán sus túneles y conexiones.") }
+        if operations > 0 { lines.append("Las transferencias y demás operaciones en curso se cortarán a medias.") }
+        detail = lines.joined(separator: " ")
     }
 }

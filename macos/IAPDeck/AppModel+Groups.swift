@@ -6,7 +6,8 @@ public struct VMGroup: Identifiable, Equatable {
     public let name: String
     public let keys: [String]
     /// Id para plegarlo en la barra lateral.
-    public var id: String { "vmgroup:\(name)" }
+    public var id: String { Self.idPrefix + name }
+    static let idPrefix = "vmgroup:"
 }
 
 /// Grupo tal como se muestra con el buscador aplicado.
@@ -20,6 +21,11 @@ extension AppModel {
     func syncVMGroups() {
         let all = config.groups
         vmGroups = config.groupNames.map { VMGroup(name: $0, keys: all[$0] ?? []) }
+        // Un grupo que ya no existe no debe aparecer plegado si se vuelve a crear.
+        let gone = collapsedGroups.filter { id in id.hasPrefix(VMGroup.idPrefix) && !vmGroups.contains { $0.id == id } }
+        guard !gone.isEmpty else { return }
+        collapsedGroups.subtract(gone)
+        saveCollapsedGroups()
     }
 
     public func addToGroup(_ name: String, _ instances: [Instance]) {
@@ -36,8 +42,7 @@ extension AppModel {
 
     public func deleteGroup(_ group: VMGroup) {
         config.deleteGroup(group.name)
-        collapsedGroups.remove(group.id)
-        saveCollapsedGroups()
+        saveConfig()
         syncVMGroups()
     }
 

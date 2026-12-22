@@ -96,7 +96,7 @@ distrobox enter iapdeck -- python3 -m pytest tests
 `tests/test_ui.py` abre la ventana real con un `gcloud` falso; sin pantalla se omite
 (en un servidor, usa `xvfb-run`).
 
-Estructura: `iapdeck/` (núcleo sin GTK: `model`, `projects`, `commands`, `config`, `tunnel`, `errors`),
+Estructura: `iapdeck/` (núcleo sin GTK: `model`, `projects`, `commands`, `config`, `tunnel`, `processes`, `errors`),
 `iapdeck/ui/` (GTK), `tests/`, diseño en `docs/superpowers/specs/`.
 
 Licencia Apache 2.0 (ver `LICENSE.txt`).

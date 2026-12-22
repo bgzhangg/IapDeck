@@ -161,6 +161,39 @@ def test_expired_session_is_explained_in_browser(window, tmp_path):
     assert pump(lambda: window.browser is None)
 
 
+def test_windows_vm_reuses_its_tab(window, monkeypatch):
+    from iapdeck.model import Instance
+    from iapdeck.ui.rdp_page import RdpPage
+    monkeypatch.setattr(RdpPage, "connect_session", lambda self, force_prompt=False: None)
+    a, b = (Instance("web-1", "ew1", n, "RUNNING", "windows") for n in ("win-a", "win-b"))
+    window.open_session(a)
+    window.open_session(b)
+    window.open_session(a)
+    assert window.tab_view.get_n_pages() == 2
+    assert window.tab_view.get_selected_page().get_child().inst == a
+
+
+def test_account_change_drops_the_previous_account_answer(window):
+    row = window.sidebar.project_rows["web-1"]
+    old = row._generation
+    row.loading = True  # carga en curso con la cuenta anterior
+    window.account_changed()
+    row._on_loaded(old, '[{"name": "de-la-otra-cuenta", "zone": "z"}]', None)
+    assert row.loading, "la respuesta antigua no cuenta como la nueva"
+    assert pump(lambda: not row.loading)
+    assert [i.name for i in row.instances] == ["apagada", "vm-web-1"]
+
+
+def test_quit_warning_counts_operations(window):
+    from iapdeck.ui.window import quit_warning
+    assert quit_warning(2, 1)[0] == "Hay 2 sesiones abiertas y 1 operación en curso"
+    assert "túneles" not in quit_warning(0, 1)[1]
+    window._operations = 1
+    assert window._on_close_request(window) is True
+    assert window.get_visible_dialog().get_heading() == "Hay 1 operación en curso"
+    window._operations = 0
+
+
 def test_closing_with_sessions_asks_first(window):
     vm = next(i for i in window.sidebar.instances.values() if i.is_running)
     window.open_session(vm)

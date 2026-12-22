@@ -16,19 +16,28 @@ public enum Commands {
     }
 
     public static func ssh(_ inst: Instance, _ settings: SshSettings = SshSettings()) -> [String] {
-        let target = settings.user.isEmpty ? inst.name : "\(settings.user)@\(inst.name)"
-        return ["gcloud", "compute", "ssh", target] + location(inst) + ["--tunnel-through-iap"]
+        ["gcloud", "compute", "ssh", target(inst, settings)] + iap(inst, settings)
+    }
+
+    private static func target(_ inst: Instance, _ settings: SshSettings) -> String {
+        settings.user.isEmpty ? inst.name : "\(settings.user)@\(inst.name)"
+    }
+
+    private static func iap(_ inst: Instance, _ settings: SshSettings) -> [String] {
+        location(inst) + ["--tunnel-through-iap"]
             + (settings.keyFile.isEmpty ? [] : ["--ssh-key-file", settings.keyFile])
     }
 
-    public static func scpUpload(_ inst: Instance, localPaths: [String], remoteDir: String) -> [String] {
-        ["gcloud", "compute", "scp", "--recurse"] + localPaths + ["\(inst.name):\(remoteDir)"]
-            + location(inst) + ["--tunnel-through-iap"]
+    public static func scpUpload(_ inst: Instance, localPaths: [String], remoteDir: String,
+                                 _ settings: SshSettings = SshSettings()) -> [String] {
+        ["gcloud", "compute", "scp", "--recurse"] + localPaths + ["\(target(inst, settings)):\(remoteDir)"]
+            + iap(inst, settings)
     }
 
-    public static func scpDownload(_ inst: Instance, remotePath: String, localDir: String) -> [String] {
-        ["gcloud", "compute", "scp", "--recurse", "\(inst.name):\(remotePath)", localDir]
-            + location(inst) + ["--tunnel-through-iap"]
+    public static func scpDownload(_ inst: Instance, remotePath: String, localDir: String,
+                                   _ settings: SshSettings = SshSettings()) -> [String] {
+        ["gcloud", "compute", "scp", "--recurse", "\(target(inst, settings)):\(remotePath)", localDir]
+            + iap(inst, settings)
     }
 
     public static func serialOutput(_ inst: Instance, start: Int) -> [String] {

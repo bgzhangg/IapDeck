@@ -20,11 +20,7 @@ def list_instances_cmd(project: str) -> list[str]:
 
 
 def ssh_cmd(inst: Instance, user: str = "", key_file: str = "") -> list[str]:
-    target = f"{user}@{inst.name}" if user else inst.name
-    cmd = ["gcloud", "compute", "ssh", target, *_location(inst), "--tunnel-through-iap"]
-    if key_file:
-        cmd += ["--ssh-key-file", key_file]
-    return cmd
+    return ["gcloud", "compute", "ssh", _target(inst, user), *_iap(inst, key_file)]
 
 
 def tunnel_cmd(inst: Instance, remote_port: int, local_port: int) -> list[str]:
@@ -75,18 +71,25 @@ def rdp_cmd() -> list[str]:
     return ["xfreerdp", "/args-from:stdin"]
 
 
-def _iap(inst: Instance) -> list[str]:
-    return [*_location(inst), "--tunnel-through-iap"]
+def _target(inst: Instance, user: str) -> str:
+    return f"{user}@{inst.name}" if user else inst.name
 
 
-def scp_upload_cmd(inst: Instance, local_paths: list[str], remote_dir: str) -> list[str]:
+def _iap(inst: Instance, key_file: str = "") -> list[str]:
+    key = ["--ssh-key-file", key_file] if key_file else []
+    return [*_location(inst), "--tunnel-through-iap", *key]
+
+
+def scp_upload_cmd(inst: Instance, local_paths: list[str], remote_dir: str,
+                   user: str = "", key_file: str = "") -> list[str]:
     return ["gcloud", "compute", "scp", "--recurse", *local_paths,
-            f"{inst.name}:{remote_dir}", *_iap(inst)]
+            f"{_target(inst, user)}:{remote_dir}", *_iap(inst, key_file)]
 
 
-def scp_download_cmd(inst: Instance, remote_path: str, local_dir: str) -> list[str]:
-    return ["gcloud", "compute", "scp", "--recurse", f"{inst.name}:{remote_path}",
-            local_dir, *_iap(inst)]
+def scp_download_cmd(inst: Instance, remote_path: str, local_dir: str,
+                     user: str = "", key_file: str = "") -> list[str]:
+    return ["gcloud", "compute", "scp", "--recurse", f"{_target(inst, user)}:{remote_path}",
+            local_dir, *_iap(inst, key_file)]
 
 
 def serial_output_cmd(inst: Instance, start: int) -> list[str]:

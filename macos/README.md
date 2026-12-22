@@ -114,8 +114,8 @@ Folder): el archivo `.rdp` solo puede activarla o no.
 ### Sesiones, actualización y avisos
 
 - Sin pestañas abiertas aparece **Conexión rápida**, con las sesiones de la última vez y tus
-  favoritas. En Preferencias se elige si restaurarlas siempre, preguntar o nunca.
-- Las VMs a la vista se actualizan solas cada 2 minutos (se cambia o desactiva en Preferencias).
+  favoritas. En Ajustes se elige si restaurarlas siempre, preguntar o nunca.
+- Las VMs a la vista se actualizan solas cada 2 minutos (se cambia o desactiva en Ajustes).
 - Con la app en segundo plano, una notificación avisa cuando una VM que encendiste ya está lista
   (con botón **Conectar**) o cuando se cae una sesión. macOS pide permiso la primera vez.
 
@@ -134,7 +134,7 @@ pulsas **Desconectar** o cierras la pestaña.
 | Pestaña siguiente / anterior | ⌃⇥ / ⌃⇧⇥ |
 | Mostrar/ocultar barra lateral | ⌃⌘S |
 | Plegar / desplegar todas las organizaciones | ⌃⌘← / ⌃⌘→ |
-| Preferencias (gcloud, sesiones, actualización, letra) | ⌘, |
+| Ajustes (gcloud, sesiones, actualización, letra) | ⌘, |
 
 ### Configuración y contraseñas
 
@@ -146,7 +146,7 @@ pulsas **Desconectar** o cierras la pestaña.
   VMs que comparten carpeta en `share_folder`) van bajo la clave `macos` y los puertos RDP fijos bajo `rdp_ports`.
 - Contraseñas RDP: solo en el Llavero, servicio `io.github.bgzhangg.IapDeck.rdp`. Nunca en
   la configuración, en el `.rdp` ni en la línea de comandos.
-- `gcloud` se busca en la ruta de Preferencias, `/opt/homebrew/bin`, `/usr/local/bin`,
+- `gcloud` se busca en la ruta de Ajustes, `/opt/homebrew/bin`, `/usr/local/bin`,
   `~/google-cloud-sdk/bin` y, por último, en el PATH de tu shell de login. Los procesos usan
   el entorno de tu shell de login (cuenta, proxy, `CLOUDSDK_*`).
 

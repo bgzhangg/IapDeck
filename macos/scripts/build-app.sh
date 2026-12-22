@@ -24,6 +24,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create $BINS -output "$APP/Contents/MacOS/IAP Deck"
 cp Support/Info.plist "$APP/Contents/Info.plist"
+cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Las licencias obligan a acompañar el binario con sus avisos.
 cp ../LICENSE.txt "$APP/Contents/Resources/LICENSE.txt"
 cp .build/checkouts/SwiftTerm/LICENSE "$APP/Contents/Resources/LICENSE-SwiftTerm.txt"

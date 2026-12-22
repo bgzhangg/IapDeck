@@ -8,6 +8,8 @@
 	<string>IAP Deck</string>
 	<key>CFBundleExecutable</key>
 	<string>IAP Deck</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.bgzhangg.IapDeck</string>
 	<key>CFBundleInfoDictionaryVersion</key>

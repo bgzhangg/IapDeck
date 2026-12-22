@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- El degradado, casi invisible, es necesario: con un fondo liso, macOS lo cambia por
+       negro cuando los iconos están en estilo oscuro y el túnel deja de verse. -->
+  <linearGradient id="g" x2="0" y2="1"><stop stop-color="#F26A3D"/><stop offset="1" stop-color="#D9481F"/></linearGradient>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+  <path d="M262 770V480A250 250 0 0 1 762 480V770Z" fill="#26190F"/>
+  <path d="M394 474l86 86l-86 86" fill="none" stroke="#FFF4E6" stroke-width="41" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M517.84 646h106.64" stroke="#FFB38A" stroke-width="41" stroke-linecap="round"/>
+</svg>

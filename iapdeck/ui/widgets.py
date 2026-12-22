@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 from gi.repository import Gdk, Gio, GLib, Gtk
+
+APP_ID = "io.github.bgzhangg.IapDeck"
+ICONS = Path(__file__).resolve().parents[2] / "data" / "icons"
 
 # Punto de estado: el detalle propio de IAP Deck, igual en barra lateral,
 # tarjetas, pestañas y páginas de sesión.
@@ -32,6 +36,12 @@ def install_css() -> None:
     provider.load_from_string(CSS)
     Gtk.StyleContext.add_provider_for_display(
         Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def install_icon() -> None:
+    """El icono de la app va en el repositorio, no instalado en el sistema."""
+    Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(ICONS))
+    Gtk.Window.set_default_icon_name(APP_ID)
 
 
 def status_dot(kind: str, tooltip: str | None = None) -> Gtk.Widget:

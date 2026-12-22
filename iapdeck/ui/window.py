@@ -25,7 +25,7 @@ from .quick_connect import QuickConnect
 from .serial_page import SerialPage
 from .ssh_page import SshPage, TerminalPage
 from .tunnel_page import TunnelPage
-from .widgets import dot_icon
+from .widgets import APP_ID, dot_icon
 
 ACTION_TEXT = {
     "start": ("Encender", "Encendiendo"),
@@ -703,7 +703,7 @@ class Window(Adw.ApplicationWindow):
 
     def show_about(self):
         Adw.AboutDialog(
-            application_name="IAP Deck", application_icon="network-wired-symbolic",
+            application_name="IAP Deck", application_icon=APP_ID,
             version="0.3.0", license_type=Gtk.License.APACHE_2_0,
             comments="Conexiones SSH y RDP a VMs de Google Cloud mediante IAP.",
             website="https://github.com/bgzhangg/iap-desktop-fedora",

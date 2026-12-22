@@ -209,3 +209,12 @@ def test_closing_with_sessions_asks_first(window):
     window.get_visible_dialog().emit("response", "quit")
     assert window._shut_down
     assert [i.key for i in window.config.last_sessions()] == [vm.key]
+
+
+def test_app_icon_is_found_without_installing_it(window):
+    from gi.repository import Gdk, Gtk
+    from iapdeck.ui.widgets import APP_ID, ICONS
+    theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+    assert theme.has_icon(APP_ID)
+    icon = theme.lookup_icon(APP_ID, None, 64, 1, Gtk.TextDirection.NONE, 0)
+    assert icon.get_file().get_path().startswith(str(ICONS))

@@ -159,3 +159,4 @@ pulsas **Desconectar** o cierras la pestaña.
   pestañas (`Sessions/`) y herramientas de cada VM (`Tools/`).
 - `IAPDeckTests/` — tests de la app.
 - `Support/`, `scripts/build-app.sh`, `scripts/package.sh` — empaquetado del `.app` y del zip para compartir.
+  El icono se dibuja en `Support/AppIcon*.svg`; si lo cambias, ejecuta `scripts/make-icon.sh`.

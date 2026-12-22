@@ -1,18 +1,41 @@
 # IAP Deck
 
-Cliente de escritorio para Linux que conecta a VMs de Google Cloud mediante
-[Identity-Aware Proxy (IAP)](https://cloud.google.com/iap/docs/using-tcp-forwarding),
-pensado para trabajar con muchas VMs en paralelo. Inspirado en IAP Desktop
-(solo Windows), reescrito desde cero con GTK 4 / libadwaita para Fedora y Bazzite.
+[English](README.en.md)
+
+Conecta por SSH y RDP a muchas VMs de Google Cloud a la vez, a través de
+[Identity-Aware Proxy (IAP)](https://cloud.google.com/iap/docs/using-tcp-forwarding), así que
+las VMs no necesitan IP pública. Hay una versión para **Linux** (GTK 4) y otra para **Mac**
+(SwiftUI), con las mismas funciones.
+
+![IAP Deck en Linux, con dos sesiones SSH en pestañas](data/screenshots/main.png)
+
+> **En beta.** La app es nueva y se ha probado poco con VMs reales. Si algo falla,
+> [abre un issue](https://github.com/bgzhangg/IapDeck/issues).
+
+| Sistema | Cómo instalarla |
+|---|---|
+| **Mac** (macOS 14 o posterior, Apple Silicon o Intel) | [Descarga el zip](https://github.com/bgzhangg/IapDeck/releases/latest) y sigue el `LEEME.txt`. No está firmada con un certificado de Apple: la primera vez hay que pulsar **Abrir igualmente** en Ajustes del Sistema → Privacidad y seguridad |
+| **Bazzite / Fedora Atomic** | [Con distrobox](#instalación-en-linux) |
+| **Fedora Workstation** | [Con `dnf`](#instalación-en-linux) |
+| **Otras distribuciones** | [Compilando el Flatpak](#flatpak) |
+
+En todos los casos necesitas una cuenta de Google con acceso a las VMs
+([requisitos en Google Cloud](#requisitos-en-google-cloud)).
+
+Es un proyecto independiente, sin relación con Google ni con Microsoft. Está inspirado en
+[IAP Desktop](https://github.com/GoogleCloudPlatform/iap-desktop), la aplicación de Google para
+Windows, pero está escrito desde cero.
+
+## Funciones
 
 - Barra lateral con tus proyectos, **agrupados por organización**, y sus VMs (estado, zona, IP,
   Windows/Linux). Las organizaciones se pliegan con un clic y la búsqueda mira en todo.
 - **Explorador de proyectos**: elige de una lista con todo lo que ve tu cuenta, sin escribir IDs.
 - **Linux** → pestaña de terminal SSH (`gcloud compute ssh --tunnel-through-iap`; gcloud gestiona claves y OS Login).
-- **Windows** → túnel IAP en un puerto local fijo por VM + FreeRDP en su propia ventana.
+- **Windows** → túnel IAP en un puerto local fijo por VM + FreeRDP en su propia ventana (Windows App en Mac).
   La pestaña mantiene el túnel, y permite reconectar o desconectar.
 - Todas las sesiones que quieras en pestañas; cerrar una pestaña cierra su túnel.
-- Credenciales RDP en el llavero del sistema (KWallet / GNOME Keyring), nunca en la línea de comandos.
+- Credenciales RDP en el llavero del sistema (KWallet, GNOME Keyring o el Llavero de Mac), nunca en la línea de comandos.
 - Encender, apagar y reiniciar VMs desde el menú de cada VM.
 - **Favoritos y grupos**: marca VMs con estrella o agrúpalas («Cliente X», «Producción»)
   y conéctate a todo un grupo a la vez.
@@ -32,7 +55,9 @@ pensado para trabajar con muchas VMs en paralelo. Inspirado en IAP Desktop
 - **Notificaciones**: aviso cuando una VM que encendiste termina de arrancar
   (con botón «Conectar») o cuando una sesión se cae con la ventana en segundo plano.
 
-## Instalación (Bazzite / Fedora Atomic)
+## Instalación en Linux
+
+### Bazzite / Fedora Atomic
 
 Bazzite es inmutable, así que la app corre en una distrobox Fedora 45 con todas las
 dependencias (GTK 4, libadwaita, VTE, libsecret, FreeRDP, Google Cloud CLI):
@@ -47,11 +72,15 @@ distrobox enter iapdeck -- gcloud auth login   # solo la primera vez
 Abre **IAP Deck** desde el menú de aplicaciones o ejecuta `./bin/iapdeck`.
 (También puedes iniciar sesión desde la propia app: el aviso «No hay una cuenta activa» tiene un botón.)
 
-En Fedora Workstation (no atómico) puedes instalar los paquetes directamente y ejecutar
+### Fedora Workstation
+
+Puedes instalar los paquetes directamente y ejecutar
 `./bin/iapdeck`:
 `sudo dnf install python3-gobject gtk4 libadwaita vte291-gtk4 libsecret freerdp google-cloud-cli`.
 
-### Flatpak (en preparación para Flathub / Bazaar)
+### Flatpak
+
+Todavía no está en Flathub; de momento hay que compilarlo.
 
 El manifiesto `build-aux/flatpak/io.github.bgzhangg.IapDeck.yml` incluye todo lo necesario
 (VTE, FreeRDP 3 y Google Cloud CLI), así que no hace falta instalar nada más:
@@ -67,7 +96,9 @@ SSH (`~/.ssh`), así que si ya iniciaste sesión con gcloud no tienes que repeti
 configuración se guarda en `~/.var/app/io.github.bgzhangg.IapDeck/config/iapdeck/`; la primera vez
 importa la de la versión distrobox (`~/.config/iapdeck/`) si existe.
 
-## Uso
+## Uso en Linux
+
+Los atajos de la versión de Mac están en [`macos/README.md`](macos/README.md#atajos).
 
 | Acción | Cómo |
 |---|---|
@@ -81,15 +112,18 @@ importa la de la versión distrobox (`~/.config/iapdeck/`) si existe.
 | Favoritos, grupos, opciones de RDP | Menú ⋮ de cada VM |
 | Copiar / pegar en terminal | `Ctrl+Shift+C` / `Ctrl+Shift+V`; `Ctrl+clic` abre enlaces |
 
-Requisitos en GCP: regla de firewall que permita `35.235.240.0/20` hacia los puertos 22/3389,
-y el rol `IAP-secured Tunnel User` (`roles/iap.tunnelResourceAccessor`).
-
 La configuración se guarda en `~/.config/iapdeck/config.json`.
+
+## Requisitos en Google Cloud
+
+- Una regla de firewall que permita `35.235.240.0/20` hacia los puertos que uses (22 para SSH,
+  3389 para RDP).
+- En tu cuenta, el rol `IAP-secured Tunnel User` (`roles/iap.tunnelResourceAccessor`) y permiso
+  para ver las VMs (por ejemplo, `roles/compute.viewer`).
 
 ## macOS
 
-Hay una versión nativa para Mac (SwiftUI, macOS 14 o posterior) en [`macos/`](macos/README.md),
-con las mismas funciones y el mismo formato de configuración. El RDP se abre en Windows App de
+La versión de Mac está en [`macos/`](macos/README.md) y usa el mismo formato de configuración. El RDP se abre en Windows App de
 Microsoft en lugar de FreeRDP, con estas diferencias:
 
 - La contraseña se pega con ⌘V (no se puede pasar a Windows App) y el túnel sigue abierto hasta
@@ -113,6 +147,13 @@ distrobox enter iapdeck -- python3 -m pytest tests
 (en un servidor, usa `xvfb-run`).
 
 Estructura: `iapdeck/` (núcleo sin GTK: `model`, `projects`, `commands`, `config`, `tunnel`, `processes`, `errors`),
-`iapdeck/ui/` (GTK), `tests/`, diseño en `docs/superpowers/specs/`.
+`iapdeck/ui/` (GTK), `tests/`. La versión de Mac tiene su propio código en `macos/`.
 
-Licencia Apache 2.0 (ver `LICENSE.txt`).
+Los tests de las dos versiones se ejecutan en GitHub en cada cambio.
+
+## Seguridad y licencia
+
+Para avisar de una vulnerabilidad, mira [SECURITY.md](SECURITY.md).
+
+Licencia Apache 2.0 (ver [`LICENSE.txt`](LICENSE.txt)). La versión de Mac incluye
+[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm), con licencia MIT.

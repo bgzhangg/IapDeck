@@ -1,0 +1,27 @@
+name: Algo no funciona · Something is broken
+description: Cuenta qué falla. In English is fine too.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Antes de enviar, quita nombres de proyectos, VMs, cuentas y direcciones IP que no quieras hacer públicos.
+        Remove any project, VM, account names and IP addresses you don't want to make public.
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Sistema · System
+      options: [Mac, "Linux: distrobox", "Linux: dnf", "Linux: Flatpak"]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Versión de IAP Deck y del sistema · IAP Deck and OS version
+      placeholder: 0.3.1, macOS 15.2
+    validations: { required: true }
+  - type: textarea
+    id: fallo
+    attributes:
+      label: Qué hiciste, qué esperabas y qué pasó · What you did, expected and got
+      description: Incluye el mensaje de error si sale alguno. Include the error message, if any.
+    validations: { required: true }

@@ -16,6 +16,7 @@ struct SidebarView: View {
     @Bindable var model: AppModel
     @ViewState private var selection: Set<String> = []
     @ViewState private var confirmation: PowerConfirmation?
+    @ViewState private var groupToDelete: VMGroup?
     @FocusState private var searchFocused: Bool
 
     private var searching: Bool {
@@ -31,6 +32,7 @@ struct SidebarView: View {
             treeStatus
             List(selection: $selection) {
                 favoritesSection
+                ForEach(model.filteredVMGroups) { vmGroupSection($0) }
                 ForEach(model.filteredGroups, id: \.group.id) { fg in
                     Section {
                         if isExpanded(fg.group.id) {
@@ -54,11 +56,18 @@ struct SidebarView: View {
             }
             .listStyle(.sidebar)
             .contextMenu(forSelectionType: String.self) { keys in
-                vmMenu(instances(keys))
+                vmMenu(instances(keys), keys: keys)
             } primaryAction: { keys in
                 connect(instances(keys))
             }
             .overlay { emptyState }
+        }
+        .confirmationDialog("¿Eliminar el grupo «\(groupToDelete?.name ?? "")»?", isPresented: deleteGroupBinding,
+                            presenting: groupToDelete) { group in
+            Button("Eliminar grupo", role: .destructive) { model.deleteGroup(group) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { _ in
+            Text("Las VMs no se tocan; solo se quita la agrupación.")
         }
         .toolbar {
             ToolbarItemGroup {
@@ -81,7 +90,13 @@ struct SidebarView: View {
         }
     }
 
-    private static let favoriteTagPrefix = "fav:"
+    /// Las filas de Favoritos y de los grupos llevan «sección␟clave», para no chocar con la
+    /// misma VM en su proyecto ni en otro grupo.
+    private static let tagSeparator: Character = "\u{1F}"
+    private static func tag(_ section: String, _ key: String) -> String { section + String(tagSeparator) + key }
+    private static func key(ofTag tag: String) -> String {
+        tag.split(separator: tagSeparator).last.map(String.init) ?? tag
+    }
 
     @ViewBuilder
     private var favoritesSection: some View {
@@ -91,15 +106,8 @@ struct SidebarView: View {
             Section {
                 if isExpanded(id) {
                     ForEach(shown) { entry in
-                        if let inst = entry.instance {
-                            VMRow(instance: inst, busy: model.busyInstances.contains(inst.key), showProject: true)
-                                .tag(Self.favoriteTagPrefix + inst.key)
-                        } else {
-                            MissingFavoriteRow(entry: entry)
-                                .selectionDisabled()
-                                .contextMenu {
-                                    Button("Quitar de favoritos") { model.removeFavorites(keys: [entry.key]) }
-                                }
+                        entryRow(entry, section: id, showStar: false, removeTitle: "Quitar de favoritos") {
+                            model.removeFavorites(keys: [entry.key])
                         }
                     }
                 }
@@ -110,6 +118,52 @@ struct SidebarView: View {
             }
             .collapsible(false)
         }
+    }
+
+    /// Fila de una VM de Favoritos o de un grupo; si no se puede mostrar, su motivo y cómo quitarla.
+    @ViewBuilder
+    private func entryRow(_ entry: FavoriteEntry, section: String, showStar: Bool, removeTitle: String,
+                          remove: @escaping () -> Void) -> some View {
+        if let inst = entry.instance {
+            VMRow(instance: inst, busy: model.busyInstances.contains(inst.key),
+                  favorite: showStar && model.isFavorite(inst.key), showProject: true)
+                .tag(Self.tag(section, inst.key))
+        } else {
+            MissingFavoriteRow(entry: entry)
+                .selectionDisabled()
+                .contextMenu { Button(removeTitle, action: remove) }
+        }
+    }
+
+    private func vmGroupSection(_ shown: FilteredVMGroup) -> some View {
+        let group = shown.group
+        return Section {
+            if isExpanded(group.id) {
+                ForEach(shown.entries) { entry in
+                    entryRow(entry, section: group.id, showStar: true, removeTitle: "Quitar del grupo «\(group.name)»") {
+                        model.removeFromGroup(group.name, keys: [entry.key])
+                    }
+                }
+            }
+        } header: {
+            GroupHeader(title: group.name, systemImage: "folder.fill", count: group.keys.count,
+                        collapsed: !isExpanded(group.id), toggle: { toggleGroup(group.id) }) {
+                Button { Task { await model.connectGroup(group) } } label: { Image(systemName: "play.fill") }
+                    .help("Conectar a todas las VMs encendidas")
+                    .accessibilityLabel("Conectar a todas las de \(group.name)")
+                Button { model.openMosaic(group) } label: { Image(systemName: "square.grid.2x2") }
+                    .help("Abrir las VMs Linux en mosaico")
+                    .accessibilityLabel("Abrir \(group.name) en mosaico")
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Conectar a todas") { Task { await model.connectGroup(group) } }
+                Button("Abrir en mosaico") { model.openMosaic(group) }
+                Divider()
+                Button("Eliminar grupo…") { groupToDelete = group }
+            }
+        }
+        .collapsible(false)
     }
 
     @ViewBuilder
@@ -150,10 +204,10 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if searching && model.filteredGroups.isEmpty && model.filteredFavorites.isEmpty
-            && !(model.groups.isEmpty && model.favorites.isEmpty) {
+        if searching && model.filteredGroups.isEmpty && model.filteredFavorites.isEmpty && model.filteredVMGroups.isEmpty
+            && !(model.groups.isEmpty && model.favorites.isEmpty && model.vmGroups.isEmpty) {
             ContentUnavailableView.search(text: model.searchText)
-        } else if model.groups.isEmpty && !searching {
+        } else if model.groups.isEmpty && model.favorites.isEmpty && model.vmGroups.isEmpty && !searching {
             ContentUnavailableView {
                 Label("Sin proyectos", systemImage: "cloud")
             } description: {
@@ -219,9 +273,12 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func vmMenu(_ insts: [Instance]) -> some View {
+    private func vmMenu(_ insts: [Instance], keys: Set<String>) -> some View {
         if !insts.isEmpty {
             Button("Conectar") { connect(insts) }
+            if insts.filter({ !$0.isWindows }).count > 1 {
+                Button("Abrir en mosaico") { model.openMosaic(title: "\(insts.count) VMs", insts) }
+            }
             Divider()
             Button("Encender") { for i in insts { Task { await model.powerAction(.start, on: i) } } }
             Button("Apagar…") { confirmation = PowerConfirmation(action: .stop, instances: insts) }
@@ -232,19 +289,60 @@ struct SidebarView: View {
             } else {
                 Button("Añadir a favoritos") { model.setFavorite(insts, true) }
             }
-            if insts.count == 1, let inst = insts.first, inst.isWindows {
-                Divider()
-                Button("Cambiar credenciales…") {
-                    model.pendingCredentials = CredentialsRequest(instance: inst, connectAfter: false)
+            Menu("Añadir a un grupo") {
+                ForEach(model.vmGroups) { group in
+                    Button(group.name) { model.addToGroup(group.name, insts) }
+                        .disabled(insts.allSatisfy { group.keys.contains($0.key) })
                 }
+                if !model.vmGroups.isEmpty { Divider() }
+                Button("Grupo nuevo…") { model.toolSheet = .newGroup(insts) }
+            }
+            if let group = groupOfRows(keys) {
+                Button("Quitar del grupo «\(group.name)»") { model.removeFromGroup(group.name, keys: insts.map(\.key)) }
+            }
+            if insts.count == 1, let inst = insts.first {
+                Divider()
+                toolMenu(inst)
             }
         }
     }
 
+    @ViewBuilder
+    private func toolMenu(_ inst: Instance) -> some View {
+        if inst.isWindows {
+            Button("Opciones de RDP…") { model.toolSheet = .rdpOptions(inst) }
+            Button("Cambiar credenciales…") {
+                model.pendingCredentials = CredentialsRequest(instance: inst, connectAfter: false)
+            }
+            Button("Restablecer contraseña…") { model.toolSheet = .resetPassword(inst) }
+                .disabled(!inst.isRunning)
+        } else {
+            Button("Opciones de SSH…") { model.toolSheet = .sshOptions(inst) }
+            Button("Subir archivos…") {
+                FilePanels.chooseItems(prompt: "Subir") { model.toolSheet = .upload(inst, $0) }
+            }
+            .disabled(!inst.isRunning)
+            Button("Descargar…") { model.toolSheet = .download(inst) }
+                .disabled(!inst.isRunning)
+        }
+        Button("Abrir túnel a un puerto…") { model.toolSheet = .tunnel(inst) }
+            .disabled(!inst.isRunning)
+        Button("Ver puerto serie") { model.openSerial(inst) }
+    }
+
+    /// El grupo al que pertenecen todas las filas seleccionadas, si se eligieron dentro de uno.
+    private func groupOfRows(_ tags: Set<String>) -> VMGroup? {
+        model.vmGroups.first { group in
+            !tags.isEmpty && tags.allSatisfy { $0.hasPrefix(group.id + String(Self.tagSeparator)) }
+        }
+    }
+
+    private var deleteGroupBinding: Binding<Bool> {
+        Binding(get: { groupToDelete != nil }, set: { if !$0 { groupToDelete = nil } })
+    }
+
     private func instances(_ keys: Set<String>) -> [Instance] {
-        // Las filas de Favoritos llevan otra etiqueta para no chocar con la misma VM en su proyecto.
-        let plain = Set(keys.map { $0.hasPrefix(Self.favoriteTagPrefix) ? String($0.dropFirst(Self.favoriteTagPrefix.count)) : $0 })
-        return plain.compactMap(model.instance(forKey:)).sorted { $0.name < $1.name }
+        Set(keys.map(Self.key(ofTag:))).compactMap(model.instance(forKey:)).sorted { $0.name < $1.name }
     }
 
     private func connect(_ insts: [Instance]) {
@@ -287,6 +385,6 @@ private struct MissingFavoriteRow: View {
             }
         }
         .opacity(0.6)
-        .help(entry.note.map { "\(entry.key)\n\($0)\nClic derecho para quitarla de favoritos." } ?? entry.key)
+        .help(entry.note.map { "\(entry.key)\n\($0)\nClic derecho para quitarla de aquí." } ?? entry.key)
     }
 }

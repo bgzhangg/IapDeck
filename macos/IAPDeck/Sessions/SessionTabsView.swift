@@ -6,11 +6,7 @@ struct SessionTabsView: View {
 
     var body: some View {
         if model.sessions.isEmpty {
-            ContentUnavailableView {
-                Label("Sin sesiones", systemImage: "rectangle.stack")
-            } description: {
-                Text("Haz doble clic en una VM para conectar.")
-            }
+            QuickConnectView(model: model)
         } else {
             VStack(spacing: 0) {
                 tabBar
@@ -83,6 +79,15 @@ private struct SessionTab: View {
 
     private var statusColor: Color {
         if let ssh = session.ssh { return ssh.ended ? .gray : .green }
+        if let mosaic = session.mosaic { return mosaic.connectedCount == 0 ? .gray : .green }
+        if let serial = session.serial { return serial.error == nil ? .green : .red }
+        switch session.tunnel?.state {
+        case .open?: return .green
+        case .connecting?: return .orange
+        case .failed?: return .red
+        case .closed?: return .gray
+        case nil: break
+        }
         switch session.rdp?.state {
         case .open?: return .green
         case .connecting?: return .orange
@@ -109,7 +114,15 @@ struct SessionContentView: View {
         } else if let rdp = session.rdp {
             RdpSessionView(session: rdp) {
                 model.pendingCredentials = CredentialsRequest(instance: rdp.instance, connectAfter: false)
+            } editOptions: {
+                model.toolSheet = .rdpOptions(rdp.instance)
             }
+        } else if let tunnel = session.tunnel {
+            TunnelSessionView(session: tunnel)
+        } else if let serial = session.serial {
+            SerialSessionView(session: serial)
+        } else if let mosaic = session.mosaic {
+            MosaicSessionView(session: mosaic)
         } else {
             ContentUnavailableView(session.title, systemImage: session.kind.symbol)
         }
@@ -122,6 +135,9 @@ extension SessionKind {
         case .ssh: return "apple.terminal"
         case .rdp: return "pc"
         case .login: return "person.badge.key"
+        case .tunnel: return "arrow.left.arrow.right"
+        case .serial: return "text.alignleft"
+        case .mosaic: return "square.grid.2x2"
         }
     }
 }

@@ -5,6 +5,7 @@ import SwiftUI
 struct RdpSessionView: View {
     let session: RdpSession
     let editCredentials: () -> Void
+    let editOptions: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -35,8 +36,11 @@ struct RdpSessionView: View {
                 }
             }
 
-            Button("Cambiar credenciales…", action: editCredentials)
-                .buttonStyle(.link)
+            HStack(spacing: 16) {
+                Button("Cambiar credenciales…", action: editCredentials)
+                Button("Opciones de RDP…", action: editOptions)
+            }
+            .buttonStyle(.link)
 
             Spacer()
 

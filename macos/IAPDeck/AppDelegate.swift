@@ -3,6 +3,7 @@ import IAPDeckCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let notifications = SystemNotifications()
     let model = AppModel(config: Config.load(from: AppDelegate.configURL()), gcloud: nil)
 
     /// `IAPDECK_CONFIG` permite usar otra configuración (desarrollo y pruebas).
@@ -14,7 +15,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { await model.locateGcloud() }
+        model.isAppActive = { NSApp.isActive }
+        model.systemNotifier = { [notifications] in notifications.send(title: $0, body: $1, connectTo: $2) }
+        notifications.onConnect = { [model] inst in
+            NSApp.activate()
+            Task { await model.connect(model.instance(forKey: inst.key) ?? inst) }
+        }
+        Task {
+            await model.locateGcloud()
+            if model.config.restoreSessions == .always { await model.restoreSessions() }
+            model.scheduleAutoRefresh()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -23,19 +34,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard confirmClosingSessions() else { return .terminateCancel }
-        model.closeAll()
+        model.shutdown()
         return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model.closeAll()
+        model.shutdown()
         model.clipboard.clearNow()
     }
 
     /// Cerrar la ventana equivale a salir: pide confirmación si hay sesiones.
     func confirmCloseWindow() -> Bool {
         guard confirmClosingSessions() else { return false }
-        model.closeAll()
+        model.shutdown()
         return true
     }
 

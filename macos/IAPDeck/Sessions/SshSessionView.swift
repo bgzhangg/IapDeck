@@ -7,9 +7,13 @@ import SwiftUI
 struct SshSessionView: View {
     let session: SshSession
     var retryTitle = "Reconectar"
+    /// false en el mosaico: hay varias terminales, y ni todas pueden tener el foco ni Intro
+    /// debe reconectar una mientras se escribe en otra.
+    var isOnlyTerminal = true
+    var takesFocus = true
 
     var body: some View {
-        TerminalHost(terminal: session.terminalView)
+        TerminalHost(terminal: session.terminalView, takesFocus: takesFocus)
             .id(session.generation)
             .overlay {
                 if session.ended {
@@ -25,7 +29,7 @@ struct SshSessionView: View {
                 Text("Código de salida \(code)").font(.caption).foregroundStyle(.secondary)
             }
             Button(retryTitle) { session.reconnect() }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(isOnlyTerminal ? .defaultAction : nil)
         }
         .padding(20)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -33,7 +37,8 @@ struct SshSessionView: View {
 }
 
 private struct TerminalHost: NSViewRepresentable {
-    let terminal: LocalProcessTerminalView
+    let terminal: TerminalView
+    let takesFocus: Bool
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
@@ -53,6 +58,7 @@ private struct TerminalHost: NSViewRepresentable {
         terminal.frame = container.bounds
         terminal.autoresizingMask = [.width, .height]
         container.addSubview(terminal)
+        guard takesFocus else { return }
         DispatchQueue.main.async {
             terminal.window?.makeFirstResponder(terminal)
         }

@@ -82,3 +82,10 @@ public func parseInstances(project: String, json: Data) throws -> [Instance] {
     }
     return result.sorted { $0.name < $1.name }
 }
+
+extension Instance {
+    /// La misma VM con otro estado.
+    public func withStatus(_ status: String) -> Instance {
+        Instance(project: project, zone: zone, name: name, status: status, os: os, internalIP: internalIP)
+    }
+}

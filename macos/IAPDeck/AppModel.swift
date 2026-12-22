@@ -65,7 +65,17 @@ public final class AppModel {
     public var selectedSessionID: UUID?
     public var searchText = ""
     public var pendingStart: Instance?
-    public var pendingCredentials: CredentialsRequest?
+    public var pendingCredentials: CredentialsRequest? {
+        didSet { if pendingCredentials == nil { presentNextCredentials() } }
+    }
+    /// Hoja abierta de las herramientas de una VM (túnel, archivos, opciones…).
+    public var toolSheet: ToolSheet?
+    /// Avisos breves sobre el contenido (transferencias, VM lista, sesión caída…).
+    public var notices: [Notice] = []
+    /// Grupos de VMs, en orden alfabético.
+    public var vmGroups: [VMGroup] = []
+    /// VMs con sesión abierta la última vez que se cerró la app.
+    public private(set) var lastSessions: [Instance]
     public var alertMessage: String?
     public var busyInstances: Set<String> = []
     public var showAddProject = false
@@ -91,6 +101,14 @@ public final class AppModel {
     @ObservationIgnored private var cacheGeneration = 0
     @ObservationIgnored private var treeLoadID = 0
     @ObservationIgnored private var loginAccount: String?
+    @ObservationIgnored var credentialsQueue: [CredentialsRequest] = []
+    @ObservationIgnored var autoRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var autoRefreshUnit: TimeInterval = 60
+    @ObservationIgnored var noticeDuration: TimeInterval = 6
+    @ObservationIgnored private var didShutDown = false
+    /// Notificación del sistema (título, texto y VM a la que ofrecer conectarse). La pone AppDelegate.
+    @ObservationIgnored var systemNotifier: ((String, String, Instance?) -> Void)?
+    @ObservationIgnored var isAppActive: () -> Bool = { true }
 
     public init(config: Config,
                 gcloud: GcloudEnvironment?,
@@ -105,7 +123,9 @@ public final class AppModel {
         self.expandedProjects = Set(config.expandedProjects)
         self.favorites = config.favorites
         self.collapsedGroups = Set(config.collapsedGroups)
+        self.lastSessions = config.lastSessions
         rebuildGroups()
+        syncVMGroups()
     }
 
     // MARK: gcloud
@@ -250,11 +270,16 @@ public final class AppModel {
     public func reloadAll() async {
         await refreshAccounts()
         await reloadTree()
-        let visible = Set(groups.flatMap(\.projects).map(\.id))
+        await refreshInstances()
+    }
+
+    /// Recarga las VMs que están a la vista: proyectos desplegados y los que tienen favoritos
+    /// o VMs en algún grupo (aunque estén plegados).
+    public func refreshInstances() async {
+        let shortcuts = favorites + vmGroups.flatMap(\.keys)
+        let wanted = expandedProjects.union(shortcuts.compactMap(Self.project(ofKey:)))
         await withTaskGroup(of: Void.self) { group in
-            // Los proyectos con favoritos se cargan aunque estén plegados.
-            let wanted = expandedProjects.union(favorites.compactMap(Self.project(ofKey:)))
-            for p in wanted.intersection(visible).sorted() {
+            for p in wanted.intersection(config.projects).sorted() {
                 group.addTask { await self.reload(project: p) }
             }
         }
@@ -282,8 +307,11 @@ public final class AppModel {
     }
 
     /// Todas las favoritas, con el motivo de las que no se pueden mostrar.
-    public var favoriteEntries: [FavoriteEntry] {
-        favorites.map { key in
+    public var favoriteEntries: [FavoriteEntry] { entries(forKeys: favorites) }
+
+    /// Las VMs de `keys` (favoritas o de un grupo), con el motivo de las que no se pueden mostrar.
+    func entries(forKeys keys: [String]) -> [FavoriteEntry] {
+        keys.map { key in
             if let inst = instance(forKey: key) { return FavoriteEntry(key: key, instance: inst, note: nil) }
             let project = Self.project(ofKey: key) ?? ""
             let note: String
@@ -300,10 +328,12 @@ public final class AppModel {
         }
     }
 
-    public var filteredFavorites: [FavoriteEntry] {
+    public var filteredFavorites: [FavoriteEntry] { filtered(favoriteEntries) }
+
+    func filtered(_ entries: [FavoriteEntry]) -> [FavoriteEntry] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return favoriteEntries }
-        return favoriteEntries.filter { entry in
+        guard !q.isEmpty else { return entries }
+        return entries.filter { entry in
             if let inst = entry.instance { return !filterInstances([inst], query: q).isEmpty }
             return entry.key.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
@@ -331,7 +361,7 @@ public final class AppModel {
         saveCollapsedGroups()
     }
 
-    private func saveCollapsedGroups() {
+    func saveCollapsedGroups() {
         config.collapsedGroups = collapsedGroups.sorted()
         saveConfig()
     }
@@ -454,8 +484,9 @@ public final class AppModel {
     // MARK: Encender / apagar / reiniciar
 
     /// Lanza la acción, sondea el estado hasta el esperado (o 3 min) y recarga el proyecto.
+    /// Con `announce`, avisa cuando una VM que se encendió ya está lista.
     @discardableResult
-    public func powerAction(_ action: InstanceAction, on inst: Instance) async -> Bool {
+    public func powerAction(_ action: InstanceAction, on inst: Instance, announce: Bool = true) async -> Bool {
         guard let gcloud else { return false }
         busyInstances.insert(inst.key)
         defer { busyInstances.remove(inst.key) }
@@ -466,21 +497,28 @@ public final class AppModel {
         }
         setStatus(of: inst, to: action == .stop ? "STOPPING" : (action == .start ? "STAGING" : inst.status))
         let target = action == .stop ? "TERMINATED" : "RUNNING"
+        var reached = false
         let deadline = Date().addingTimeInterval(pollTimeout)
         while Date() < deadline {
             try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
             let d = await runner(gcloud.argv(Commands.describeStatus(inst)), gcloud.environment)
-            if d.status == 0, d.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == target { break }
+            if d.status == 0, d.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == target {
+                reached = true
+                break
+            }
         }
         await reload(project: inst.project)
+        if action == .start, reached, announce {
+            let ready = instance(forKey: inst.key) ?? inst.withStatus("RUNNING")
+            notify("VM lista", "\(inst.name) ya está en ejecución.", connectTo: ready)
+        }
         return true
     }
 
     private func setStatus(of inst: Instance, to status: String) {
         guard let i = projectStates[inst.project]?.instances.firstIndex(where: { $0.key == inst.key }),
               let old = projectStates[inst.project]?.instances[i] else { return }
-        projectStates[inst.project]?.instances[i] = Instance(project: old.project, zone: old.zone, name: old.name,
-                                            status: status, os: old.os, internalIP: old.internalIP)
+        projectStates[inst.project]?.instances[i] = old.withStatus(status)
     }
 
     private static func verb(_ action: InstanceAction) -> String {
@@ -504,7 +542,7 @@ public final class AppModel {
                 return
             }
             if !config.hasRdpUser(inst.key) {
-                pendingCredentials = CredentialsRequest(instance: inst, connectAfter: true)
+                requestCredentials(CredentialsRequest(instance: inst, connectAfter: true))
                 return
             }
         }
@@ -513,7 +551,7 @@ public final class AppModel {
 
     public func startAndConnect(_ inst: Instance) async {
         pendingStart = nil
-        guard await powerAction(.start, on: inst) else { return }
+        guard await powerAction(.start, on: inst, announce: false) else { return }
         let updated = instance(forKey: inst.key) ?? inst
         if updated.isRunning {
             await connect(updated)
@@ -523,7 +561,10 @@ public final class AppModel {
     }
 
     private func openSession(_ inst: Instance, kind: SessionKind) {
-        let session = (sessionFactory ?? makeLiveSession)(inst, kind)
+        show((sessionFactory ?? makeLiveSession)(inst, kind))
+    }
+
+    func show(_ session: Session) {
         sessions.append(session)
         selectedSessionID = session.id
     }
@@ -534,7 +575,9 @@ public final class AppModel {
         guard let gcloud else { return session }
         switch kind {
         case .ssh:
-            let ssh = SshSession(instance: inst, gcloud: gcloud, fontSize: config.terminalFontSize)
+            let ssh = SshSession(instance: inst, gcloud: gcloud, fontSize: config.terminalFontSize,
+                                 settings: config.sshSettings(inst.key))
+            ssh.onExit = { [weak self, id = session.id] _ in self?.sessionDropped(id) }
             session.ssh = ssh
             ssh.start()
         case .rdp:
@@ -543,10 +586,11 @@ public final class AppModel {
                 tunnelCommand: { gcloud.argv(Commands.tunnel(inst, remotePort: 3389, localPort: $0)) },
                 keychain: keychain, clipboard: clipboard, opener: rdpOpener,
                 rdpDirectory: RdpSession.defaultDirectory())
+            rdp.onDropped = { [weak self, id = session.id] in self?.sessionDropped(id) }
             session.rdp = rdp
             Task { await rdp.connect() }
-        case .login:
-            break
+        case .login, .tunnel, .serial, .mosaic:
+            break // tienen su propia forma de crearse
         }
         return session
     }
@@ -568,6 +612,16 @@ public final class AppModel {
         sessions.forEach { $0.close() }
         sessions.removeAll()
         selectedSessionID = nil
+    }
+
+    /// Al salir: recuerda las sesiones SSH y RDP abiertas y cierra todo. Se puede llamar varias veces.
+    public func shutdown() {
+        guard !didShutDown else { return }
+        didShutDown = true
+        autoRefreshTask?.cancel()
+        config.setLastSessions(sessions.compactMap { $0.kind == .ssh || $0.kind == .rdp ? $0.instance : nil })
+        try? config.save()
+        closeAll()
     }
 
     public func selectNextSession() { moveSelection(by: 1) }
@@ -630,7 +684,7 @@ public final class AppModel {
 
     func applyFontSize() {
         for session in sessions {
-            session.ssh?.setFontSize(config.terminalFontSize)
+            session.terminals.forEach { $0.setFontSize(config.terminalFontSize) }
         }
     }
 

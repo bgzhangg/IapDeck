@@ -13,6 +13,7 @@ struct ContentView: View {
                 GcloudMissingView(model: model)
             } else {
                 SessionTabsView(model: model)
+                    .overlay(alignment: .bottomTrailing) { NoticesView(model: model) }
             }
         }
         .frame(minWidth: 800, minHeight: 480)
@@ -21,6 +22,9 @@ struct ContentView: View {
         }
         .sheet(item: $model.pendingCredentials) { request in
             CredentialsSheet(model: model, request: request)
+        }
+        .sheet(item: $model.toolSheet) { sheet in
+            ToolSheetView(model: model, sheet: sheet)
         }
         .alert(startTitle, isPresented: startBinding, presenting: model.pendingStart) { inst in
             Button("Encender y conectar") { Task { await model.startAndConnect(inst) } }

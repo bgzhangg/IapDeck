@@ -15,8 +15,30 @@ public enum Commands {
         ["gcloud", "compute", "instances", "list", "--project", project, "--format", "json"]
     }
 
-    public static func ssh(_ inst: Instance) -> [String] {
-        ["gcloud", "compute", "ssh", inst.name] + location(inst) + ["--tunnel-through-iap"]
+    public static func ssh(_ inst: Instance, _ settings: SshSettings = SshSettings()) -> [String] {
+        let target = settings.user.isEmpty ? inst.name : "\(settings.user)@\(inst.name)"
+        return ["gcloud", "compute", "ssh", target] + location(inst) + ["--tunnel-through-iap"]
+            + (settings.keyFile.isEmpty ? [] : ["--ssh-key-file", settings.keyFile])
+    }
+
+    public static func scpUpload(_ inst: Instance, localPaths: [String], remoteDir: String) -> [String] {
+        ["gcloud", "compute", "scp", "--recurse"] + localPaths + ["\(inst.name):\(remoteDir)"]
+            + location(inst) + ["--tunnel-through-iap"]
+    }
+
+    public static func scpDownload(_ inst: Instance, remotePath: String, localDir: String) -> [String] {
+        ["gcloud", "compute", "scp", "--recurse", "\(inst.name):\(remotePath)", localDir]
+            + location(inst) + ["--tunnel-through-iap"]
+    }
+
+    public static func serialOutput(_ inst: Instance, start: Int) -> [String] {
+        ["gcloud", "compute", "instances", "get-serial-port-output", inst.name] + location(inst)
+            + ["--start", String(start)]
+    }
+
+    public static func resetWindowsPassword(_ inst: Instance, username: String) -> [String] {
+        ["gcloud", "compute", "reset-windows-password", inst.name, "--user", username] + location(inst)
+            + ["--quiet", "--format", "json"]
     }
 
     public static func tunnel(_ inst: Instance, remotePort: Int, localPort: Int) -> [String] {
@@ -56,4 +78,19 @@ public enum Commands {
     public static func login(account: String?) -> [String] {
         ["gcloud", "auth", "login"] + (account.map { [$0] } ?? [])
     }
+}
+
+/// Posición desde la que seguir leyendo el puerto serie (gcloud la da por stderr).
+public func parseSerialNextStart(_ stderr: String) -> Int? {
+    guard let r = stderr.range(of: #"--start=\d+"#, options: .regularExpression) else { return nil }
+    return Int(stderr[r].dropFirst("--start=".count))
+}
+
+/// Usuario y contraseña de `gcloud compute reset-windows-password --format json`.
+public func parseResetWindowsPassword(json: Data) throws -> (username: String, password: String) {
+    guard let item = try JSONSerialization.jsonObject(with: json) as? [String: Any],
+          let user = item["username"] as? String, let password = item["password"] as? String else {
+        throw CloudParseError.unexpectedFormat
+    }
+    return (user, password)
 }

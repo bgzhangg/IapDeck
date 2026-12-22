@@ -91,6 +91,120 @@ public final class Config {
         data["rdp"] = rdp
     }
 
+    // MARK: Grupos de VMs (clave "groups", formato Linux)
+
+    public var groups: [String: [String]] { data["groups"] as? [String: [String]] ?? [:] }
+
+    /// Nombres de los grupos, en orden alfabético.
+    public var groupNames: [String] {
+        groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    public func groups(of key: String) -> [String] {
+        let all = groups
+        return groupNames.filter { all[$0]?.contains(key) == true }
+    }
+
+    public func addToGroup(_ group: String, _ key: String) {
+        let name = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        var all = groups
+        if all[name]?.contains(key) != true { all[name, default: []].append(key) }
+        data["groups"] = all
+    }
+
+    /// Quita la VM del grupo; un grupo sin VMs desaparece.
+    public func removeFromGroup(_ group: String, _ key: String) {
+        var all = groups
+        guard let keys = all[group] else { return }
+        let rest = keys.filter { $0 != key }
+        all[group] = rest.isEmpty ? nil : rest
+        data["groups"] = all
+    }
+
+    public func deleteGroup(_ group: String) {
+        var all = groups
+        all[group] = nil
+        data["groups"] = all
+    }
+
+    // MARK: Opciones por VM (claves "rdp_settings" y "ssh_settings", formato Linux)
+
+    private func entry(_ section: String, _ key: String) -> [String: Any] {
+        (data[section] as? [String: Any])?[key] as? [String: Any] ?? [:]
+    }
+
+    private func setEntry(_ section: String, _ key: String, _ values: [String: Any]) {
+        var all = data[section] as? [String: Any] ?? [:]
+        all[key] = entry(section, key).merging(values) { _, new in new }
+        data[section] = all
+    }
+
+    public func rdpSettings(_ key: String) -> RdpSettings {
+        let e = entry("rdp_settings", key)
+        let d = RdpSettings()
+        let scale = (e["scale"] as? NSNumber)?.intValue ?? d.scale
+        return RdpSettings(display: (e["display"] as? String).flatMap(RdpSettings.Display.init) ?? d.display,
+                           width: (e["width"] as? NSNumber)?.intValue ?? d.width,
+                           height: (e["height"] as? NSNumber)?.intValue ?? d.height,
+                           multimon: e["multimon"] as? Bool ?? d.multimon,
+                           scale: RdpSettings.scales.contains(scale) ? scale : d.scale,
+                           drive: e["drive"] as? String ?? d.drive,
+                           sound: e["sound"] as? Bool ?? d.sound)
+    }
+
+    public func setRdpSettings(_ key: String, _ s: RdpSettings) {
+        setEntry("rdp_settings", key, ["display": s.display.rawValue, "width": s.width, "height": s.height,
+                                       "multimon": s.multimon, "scale": s.scale, "drive": s.drive,
+                                       "sound": s.sound])
+    }
+
+    public func sshSettings(_ key: String) -> SshSettings {
+        let e = entry("ssh_settings", key)
+        return SshSettings(user: e["user"] as? String ?? "", keyFile: e["key_file"] as? String ?? "")
+    }
+
+    public func setSshSettings(_ key: String, _ s: SshSettings) {
+        setEntry("ssh_settings", key, ["user": s.user, "key_file": s.keyFile])
+    }
+
+    // MARK: Sesiones de la última vez (clave "last_sessions", formato Linux)
+
+    /// VMs con sesión abierta al cerrar. Se suponen encendidas: su estado real se sabe al cargarlas.
+    public var lastSessions: [Instance] {
+        (data["last_sessions"] as? [[String: Any]] ?? []).compactMap { item in
+            guard let project = item["project"] as? String, let zone = item["zone"] as? String,
+                  let name = item["name"] as? String else { return nil }
+            let os = (item["os"] as? String).flatMap(GuestOS.init) ?? .linux
+            return Instance(project: project, zone: zone, name: name, status: "RUNNING", os: os)
+        }
+    }
+
+    public func setLastSessions(_ instances: [Instance]) {
+        var seen: Set<String> = []
+        data["last_sessions"] = instances.filter { seen.insert($0.key).inserted }.map {
+            ["project": $0.project, "zone": $0.zone, "name": $0.name, "os": $0.os.rawValue]
+        }
+    }
+
+    // MARK: Preferencias comunes con Linux (clave "prefs")
+
+    private var prefs: [String: Any] {
+        get { data["prefs"] as? [String: Any] ?? [:] }
+        set { data["prefs"] = newValue }
+    }
+
+    public var restoreSessions: RestoreMode {
+        get { (prefs["restore_sessions"] as? String).flatMap(RestoreMode.init) ?? .ask }
+        set { prefs["restore_sessions"] = newValue.rawValue }
+    }
+
+    /// Cada cuántos minutos se actualizan las VMs (0 = nunca).
+    public var autoRefreshMinutes: Int {
+        get { max(0, (prefs["auto_refresh_minutes"] as? NSNumber)?.intValue ?? 2) }
+        set { prefs["auto_refresh_minutes"] = newValue }
+    }
+
     // MARK: Puerto RDP fijo por VM (clave "rdp_ports")
 
     /// Puerto local guardado para la VM; si no hay, asigna el primero ≥ 33890 que no use
@@ -121,6 +235,17 @@ public final class Config {
     public var terminalFontSize: Int {
         get { (mac["terminal_font_size"] as? NSNumber)?.intValue ?? 13 }
         set { mac["terminal_font_size"] = newValue }
+    }
+
+    /// VMs Windows que comparten la carpeta elegida en los ajustes de Windows App
+    /// (el `.rdp` no puede indicar qué carpeta, así que aquí solo se activa o no).
+    public func sharesFolder(_ key: String) -> Bool {
+        (mac["share_folder"] as? [String] ?? []).contains(key)
+    }
+
+    public func setSharesFolder(_ key: String, _ share: Bool) {
+        let others = (mac["share_folder"] as? [String] ?? []).filter { $0 != key }
+        mac["share_folder"] = share ? others + [key] : others
     }
 
     /// Grupos plegados en la barra lateral (organizaciones, «favorites»…).

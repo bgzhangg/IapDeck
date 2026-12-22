@@ -18,21 +18,29 @@ public final class SshSession {
 
     @ObservationIgnored private let gcloud: GcloudEnvironment
     @ObservationIgnored private var fontSize: Int
-    @ObservationIgnored public private(set) var terminalView: LocalProcessTerminalView
+    @ObservationIgnored private let reportsInput: Bool
+    @ObservationIgnored public private(set) var terminalView: TerminalView
     @ObservationIgnored private let delegate = TerminalDelegate()
     @ObservationIgnored private var closed = false
     /// Se llama cuando el proceso termina por sí solo (no al cerrar la pestaña).
     @ObservationIgnored public var onExit: ((Int32?) -> Void)?
 
-    public convenience init(instance: Instance, gcloud: GcloudEnvironment, fontSize: Int) {
-        self.init(command: gcloud.argv(Commands.ssh(instance)), gcloud: gcloud, fontSize: fontSize)
+    /// Lo que el usuario escribe o pega en la terminal. Solo con `reportsInput`.
+    @ObservationIgnored public var onInput: (([UInt8]) -> Void)?
+
+    public convenience init(instance: Instance, gcloud: GcloudEnvironment, fontSize: Int,
+                            settings: SshSettings = SshSettings(), reportsInput: Bool = false) {
+        self.init(command: gcloud.argv(Commands.ssh(instance, settings)), gcloud: gcloud, fontSize: fontSize,
+                  reportsInput: reportsInput)
     }
 
-    public init(command: [String], gcloud: GcloudEnvironment, fontSize: Int) {
+    /// `reportsInput`: usa una terminal que avisa de lo escrito por `onInput` (mosaico).
+    public init(command: [String], gcloud: GcloudEnvironment, fontSize: Int, reportsInput: Bool = false) {
         self.command = command
         self.gcloud = gcloud
         self.fontSize = fontSize
-        self.terminalView = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        self.reportsInput = reportsInput
+        self.terminalView = Self.makeTerminal(frame: NSRect(x: 0, y: 0, width: 800, height: 500), reportsInput: reportsInput)
         delegate.onTerminated = { [weak self] source, code in self?.processTerminated(source, code) }
     }
 
@@ -50,16 +58,19 @@ public final class SshSession {
     public func start() {
         configure(terminalView)
         let argv = command
-        terminalView.startProcess(executable: argv[0],
-                                  args: Array(argv.dropFirst()),
-                                  environment: Self.terminalEnvironment(gcloud.environment),
-                                  execName: nil)
+        let args = Array(argv.dropFirst())
+        let environment = Self.terminalEnvironment(gcloud.environment)
+        if let view = terminalView as? LocalProcessTerminalView {
+            view.startProcess(executable: argv[0], args: args, environment: environment, execName: nil)
+        } else {
+            Self.process(of: terminalView)?.startProcess(executable: argv[0], args: args, environment: environment, execName: nil)
+        }
     }
 
     public func reconnect() {
         guard !closed else { return }
         Self.kill(terminalView)
-        terminalView = LocalProcessTerminalView(frame: terminalView.frame)
+        terminalView = Self.makeTerminal(frame: terminalView.frame, reportsInput: reportsInput)
         ended = false
         exitCode = nil
         generation += 1
@@ -72,14 +83,33 @@ public final class SshSession {
         Self.kill(terminalView)
     }
 
+    /// Escribe en la terminal como si lo hiciera el usuario (sin pasar por `onInput`).
+    public func send(_ data: [UInt8]) {
+        guard !ended, !closed else { return }
+        Self.process(of: terminalView)?.send(data: data[...])
+    }
+
     public func setFontSize(_ size: Int) {
         fontSize = size
         terminalView.font = Self.font(size)
     }
 
-    private func configure(_ view: LocalProcessTerminalView) {
+    private static func makeTerminal(frame: NSRect, reportsInput: Bool) -> TerminalView {
+        reportsInput ? MirroringTerminalView(frame: frame) : LocalProcessTerminalView(frame: frame)
+    }
+
+    private static func process(of view: TerminalView) -> LocalProcess? {
+        (view as? LocalProcessTerminalView)?.process ?? (view as? MirroringTerminalView)?.process
+    }
+
+    private func configure(_ view: TerminalView) {
         view.font = Self.font(fontSize)
-        view.processDelegate = delegate
+        if let view = view as? MirroringTerminalView {
+            view.onUserInput = { [weak self] in self?.onInput?($0) }
+            view.onTerminated = { [weak self] source, code in self?.processTerminated(source, code) }
+        } else if let view = view as? LocalProcessTerminalView {
+            view.processDelegate = delegate
+        }
         view.optionAsMetaKey = false
     }
 
@@ -95,9 +125,10 @@ public final class SshSession {
     }
 
     /// SIGTERM al grupo del proceso (forkpty lo hace líder de sesión) y SIGKILL a los 3 s si sigue vivo.
-    private static func kill(_ view: LocalProcessTerminalView) {
-        let pid = view.process?.shellPid ?? 0
-        view.terminate()
+    private static func kill(_ view: TerminalView) {
+        let process = process(of: view)
+        let pid = process?.shellPid ?? 0
+        process?.terminate()
         guard pid > 0 else { return }
         killpg(pid, SIGTERM)
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) {

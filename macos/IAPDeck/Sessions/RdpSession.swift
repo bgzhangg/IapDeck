@@ -45,6 +45,8 @@ public final class RdpSession {
     public private(set) var port: Int?
     /// Aviso para el usuario (p. ej. «Contraseña copiada…»).
     public private(set) var notice: String?
+    /// Se llama si el túnel se cae después de abrirse (no al cerrarlo).
+    @ObservationIgnored public var onDropped: (() -> Void)?
 
     @ObservationIgnored private let config: Config
     @ObservationIgnored private let environment: [String: String]
@@ -100,6 +102,7 @@ public final class RdpSession {
                 MainActor.assumeIsolated {
                     guard let self, let t, self.tunnel === t, !self.closed else { return }
                     self.state = .failed(message)
+                    self.onDropped?()
                 }
             }
         }
@@ -137,7 +140,9 @@ public final class RdpSession {
         guard let port, !closed else { return }
         let user = config.rdpUser(instance.key)
         do {
-            let url = try RdpFile.write(RdpFile.contents(port: port, username: user.username, domain: user.domain),
+            let url = try RdpFile.write(RdpFile.contents(port: port, username: user.username, domain: user.domain,
+                                                             settings: config.rdpSettings(instance.key),
+                                                             shareFolder: config.sharesFolder(instance.key)),
                                         vmName: instance.name, in: rdpDirectory)
             rdpFile = url
             guard opener.open(url) else {

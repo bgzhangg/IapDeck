@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Bryan Zhang -->
+<component type="desktop-application">
+  <id>io.github.bgzhangg.IapDeck</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>IAP Deck</name>
+  <summary>Connect to Google Cloud VMs over Identity-Aware Proxy</summary>
+  <summary xml:lang="es">Conéctate a VMs de Google Cloud mediante Identity-Aware Proxy</summary>
+
+  <developer id="io.github.bgzhangg">
+    <name>Bryan Zhang</name>
+  </developer>
+
+  <description>
+    <p>
+      IAP Deck is a desktop client for working with many Google Cloud virtual machines at once.
+      It opens SSH and RDP sessions through Identity-Aware Proxy (IAP) TCP forwarding,
+      so the VMs don’t need public IP addresses.
+    </p>
+    <p xml:lang="es">
+      IAP Deck es un cliente de escritorio para trabajar con muchas máquinas virtuales de Google Cloud a la vez.
+      Abre sesiones SSH y RDP mediante el reenvío TCP de Identity-Aware Proxy (IAP),
+      así que las VMs no necesitan IP pública.
+    </p>
+    <ul>
+      <li>Browse your projects by organization, and their VMs with status, zone and IP address</li>
+      <li xml:lang="es">Explora tus proyectos por organización, y sus VMs con estado, zona y dirección IP</li>
+      <li>SSH terminals in tabs, or in a tiled grid that can type into all of them at once</li>
+      <li xml:lang="es">Terminales SSH en pestañas, o en una cuadrícula que puede escribir en todas a la vez</li>
+      <li>Remote desktop to Windows VMs with FreeRDP, with credentials kept in the system keyring</li>
+      <li xml:lang="es">Escritorio remoto a VMs Windows con FreeRDP, con las credenciales en el llavero del sistema</li>
+      <li>File transfer, tunnels to any port, serial port output and Windows password reset</li>
+      <li xml:lang="es">Transferencia de archivos, túneles a cualquier puerto, salida del puerto serie y restablecimiento de la contraseña de Windows</li>
+      <li>Favorites, groups, session restore and several gcloud accounts</li>
+      <li xml:lang="es">Favoritos, grupos, restauración de sesiones y varias cuentas de gcloud</li>
+    </ul>
+    <p>
+      Google Cloud CLI and FreeRDP are included. This is an independent project, not affiliated with Google.
+    </p>
+    <p xml:lang="es">
+      Incluye Google Cloud CLI y FreeRDP. Es un proyecto independiente, sin relación con Google.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.bgzhangg.IapDeck.desktop</launchable>
+  <provides>
+    <binary>iapdeck</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/bgzhangg/IapDeck</url>
+  <url type="bugtracker">https://github.com/bgzhangg/IapDeck/issues</url>
+  <url type="vcs-browser">https://github.com/bgzhangg/IapDeck</url>
+
+  <categories>
+    <category>Network</category>
+    <category>RemoteAccess</category>
+  </categories>
+  <keywords>
+    <keyword>GCP</keyword>
+    <keyword>Google Cloud</keyword>
+    <keyword>IAP</keyword>
+    <keyword>SSH</keyword>
+    <keyword>RDP</keyword>
+    <keyword>Compute Engine</keyword>
+  </keywords>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#ffb38a</color>
+    <color type="primary" scheme_preference="dark">#b23a17</color>
+  </branding>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+    <internet>always</internet>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>VM list with SSH sessions in tabs</caption>
+      <image>https://raw.githubusercontent.com/bgzhangg/IapDeck/master/data/screenshots/main.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.3.1" date="2026-12-22">
+      <description>
+        <p>New icon.</p>
+        <p xml:lang="es">Icono nuevo.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-12-22">
+      <description>
+        <p>Projects grouped by organization, a project browser and a fixed local port for each Windows VM.</p>
+        <p xml:lang="es">Proyectos agrupados por organización, lista para elegir proyectos y puerto local fijo para cada VM Windows.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-12-07">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

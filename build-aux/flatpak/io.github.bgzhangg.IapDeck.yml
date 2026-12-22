@@ -1,0 +1,152 @@
+id: io.github.bgzhangg.IapDeck
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: iapdeck
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  # FreeRDP abre la sesión RDP con su cliente X11 (xfreerdp) en una ventana aparte.
+  - --socket=x11
+  - --device=dri
+  # Sonido de la sesión RDP.
+  - --socket=pulseaudio
+  # Claves SSH cargadas en el agente del usuario.
+  - --socket=ssh-auth
+  # Misma sesión de gcloud y mismas claves SSH que fuera del sandbox
+  # (gcloud compute ssh guarda ~/.ssh/google_compute_engine y su known_hosts).
+  - --filesystem=~/.config/gcloud:create
+  - --filesystem=~/.ssh:create
+  # Importar la configuración de la versión sin Flatpak en la primera ejecución.
+  - --filesystem=xdg-config/iapdeck:ro
+  # Contraseñas RDP en el llavero del sistema (GNOME Keyring / KWallet).
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.kwalletd6
+  - --talk-name=org.kde.secretservicecompat
+  - --env=CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - '*.a'
+  - '*.la'
+
+modules:
+  - name: vte
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Dgtk3=false
+      - -Dgtk4=true
+      - -Dgir=true
+      - -Dvapi=false
+      - -Ddocs=false
+      - -Dglade=false
+      - -D_systemd=false
+      - -Dapp=false
+    cleanup:
+      - /bin
+      - /etc
+      - /libexec
+      - /share/gir-1.0
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/vte/0.84/vte-0.84.3.tar.xz
+        sha256: eb3cfccf16d394956ab3f339115aa20b0c736ffbd279daf980a660deb70f985d
+        x-checker-data:
+          type: gnome
+          name: vte
+          stable-only: true
+
+  - name: freerdp
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DWITH_X11=ON
+      - -DWITH_CLIENT_SDL=OFF
+      - -DWITH_CLIENT_SDL2=OFF
+      - -DWITH_CLIENT_SDL3=OFF
+      - -DWITH_WAYLAND=OFF
+      - -DWITH_SERVER=OFF
+      - -DWITH_SHADOW=OFF
+      - -DWITH_PROXY=OFF
+      - -DWITH_PLATFORM_SERVER=OFF
+      - -DWITH_SAMPLE=OFF
+      - -DWITH_MANPAGES=OFF
+      - -DWITH_WINPR_TOOLS=OFF
+      - -DWITH_FFMPEG=OFF
+      - -DWITH_SWSCALE=OFF
+      - -DWITH_DSP_FFMPEG=OFF
+      - -DWITH_CUPS=OFF
+      - -DWITH_PCSC=OFF
+      - -DWITH_FUSE=OFF
+      - -DWITH_KRB5=OFF
+      - -DWITH_AAD=OFF
+      - -DWITH_WEBVIEW=OFF
+      - -DCHANNEL_URBDRC=OFF
+      - -DWITH_PULSE=ON
+      - -DWITH_ALSA=OFF
+      - -DWITH_OSS=OFF
+      - -DWITH_OPUS=ON
+    sources:
+      - type: archive
+        url: https://github.com/FreeRDP/FreeRDP/releases/download/3.34.1/freerdp-3.34.1.tar.gz
+        sha256: 2f20a4936ee0b996e99f9c4dbedc1aabc5c780552b12a3932871a1e343211c59
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/FreeRDP/FreeRDP/releases/latest
+          version-query: .tag_name
+          url-query: '"https://github.com/FreeRDP/FreeRDP/releases/download/" + $version + "/freerdp-" + $version + ".tar.gz"'
+
+  # Binario oficial de Google Cloud CLI (incluye su propio Python).
+  - name: google-cloud-cli
+    buildsystem: simple
+    build-commands:
+      - mkdir -p ${FLATPAK_DEST}/lib/google-cloud-sdk ${FLATPAK_DEST}/bin
+      - cp -a . ${FLATPAK_DEST}/lib/google-cloud-sdk/
+      # Sin actualizaciones desde dentro del sandbox: /app es de solo lectura.
+      - printf '[component_manager]\ndisable_update_check = true\n' > ${FLATPAK_DEST}/lib/google-cloud-sdk/properties
+      # La app solo usa gcloud: fuera gsutil, bq y los paquetes de instalación.
+      - cd ${FLATPAK_DEST}/lib/google-cloud-sdk && rm -rf .install/.backup platform/gsutil platform/bq
+          bin/gsutil bin/bq bin/bootstrapping/gsutil.py bin/bootstrapping/bq.py rpm deb install.bat
+      - ln -s ../lib/google-cloud-sdk/bin/gcloud ${FLATPAK_DEST}/bin/gcloud
+    sources:
+      - type: archive
+        only-arches: [x86_64]
+        url: https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-594.0.1-linux-x86_64.tar.gz
+        sha256: 8fc798fd0638428551f80277a568112d08afcf9cafd967d1cf39ae0918df2a1d
+        x-checker-data:
+          type: json
+          url: https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json
+          version-query: .version
+          url-query: '"https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-" + $version + "-linux-x86_64.tar.gz"'
+      - type: archive
+        only-arches: [aarch64]
+        url: https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-594.0.1-linux-arm.tar.gz
+        sha256: ab9d36381e5e1de6efb4969ffa71d5c9b4765b7d4a534542dcb0360c062fbbe6
+        x-checker-data:
+          type: json
+          url: https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json
+          version-query: .version
+          url-query: '"https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-" + $version + "-linux-arm.tar.gz"'
+
+  - name: iapdeck
+    buildsystem: meson
+    config-opts:
+      - -Dtests=false
+    sources:
+      - type: dir
+        path: ../..
+        # La versión de Mac y lo ya compilado no hacen falta (y pueden ocupar varios GB).
+        skip:
+          - macos
+          - flatpak-build
+          - .flatpak-builder
+          - repo

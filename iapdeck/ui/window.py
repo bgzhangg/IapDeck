@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
-from .. import secrets
+from .. import __version__, secrets
 from ..commands import (describe_status_cmd, instance_action_cmd, list_accounts_cmd,
                         parse_accounts, parse_reset_windows_password,
                         reset_windows_password_cmd, scp_download_cmd, scp_upload_cmd,
@@ -704,8 +704,8 @@ class Window(Adw.ApplicationWindow):
     def show_about(self):
         Adw.AboutDialog(
             application_name="IAP Deck", application_icon=APP_ID,
-            version="0.3.1", license_type=Gtk.License.APACHE_2_0,
+            version=__version__, license_type=Gtk.License.APACHE_2_0,
             comments="Conexiones SSH y RDP a VMs de Google Cloud mediante IAP.",
-            website="https://github.com/bgzhangg/iap-desktop-fedora",
+            website="https://github.com/bgzhangg/IapDeck",
         ).present(self)
 

@@ -15,9 +15,8 @@ las VMs no necesitan IP pública. Hay una versión para **Linux** (GTK 4) y otra
 | Sistema | Cómo instalarla |
 |---|---|
 | **Mac** (macOS 14 o posterior, Apple Silicon o Intel) | [Descarga el zip](https://github.com/bgzhangg/IapDeck/releases/latest) y sigue el `LEEME.txt`. No está firmada con un certificado de Apple: la primera vez hay que pulsar **Abrir igualmente** en Ajustes del Sistema → Privacidad y seguridad |
-| **Bazzite / Fedora Atomic** | [Con distrobox](#instalación-en-linux) |
-| **Fedora Workstation** | [Con `dnf`](#instalación-en-linux) |
-| **Otras distribuciones** | [Compilando el Flatpak](#flatpak) |
+| **Bazzite, Fedora Atomic y otras distribuciones** | [Descarga el Flatpak](https://github.com/bgzhangg/IapDeck/releases/tag/linux-v0.3.1): incluye todo lo necesario ([pasos](#flatpak)) |
+| **Fedora Workstation** | [Descarga el RPM](https://github.com/bgzhangg/IapDeck/releases/tag/linux-v0.3.1): ligero, usa los paquetes del sistema ([pasos](#rpm-para-fedora-workstation)) |
 
 En todos los casos necesitas una cuenta de Google con acceso a las VMs
 ([requisitos en Google Cloud](#requisitos-en-google-cloud)).
@@ -57,9 +56,49 @@ Windows, pero está escrito desde cero.
 
 ## Instalación en Linux
 
-### Bazzite / Fedora Atomic
+### Flatpak
 
-Bazzite es inmutable, así que la app corre en una distrobox Fedora 45 con todas las
+Para PC (x86_64). Incluye VTE, FreeRDP y Google Cloud CLI. Descarga el archivo `.flatpak` de la
+[última versión de Linux](https://github.com/bgzhangg/IapDeck/releases/tag/linux-v0.3.1) y, en la carpeta de descargas:
+
+```bash
+flatpak install --user ./IAP-Deck-0.3.1-x86_64.flatpak
+flatpak run io.github.bgzhangg.IapDeck
+```
+
+Comparte con el sistema la sesión de gcloud (`~/.config/gcloud`) y las claves SSH (`~/.ssh`), así que
+si ya iniciaste sesión con gcloud no tienes que repetirlo. Su configuración se guarda en
+`~/.var/app/io.github.bgzhangg.IapDeck/config/iapdeck/`; la primera vez importa la de
+`~/.config/iapdeck/`, si existe. Todavía no está en Flathub; para compilarlo tú, mira
+[`build-aux/flatpak/README.md`](build-aux/flatpak/README.md).
+
+### RPM para Fedora Workstation
+
+Google Cloud CLI no está en los repositorios de Fedora, así que primero hay que añadir el de Google:
+
+```bash
+sudo tee /etc/yum.repos.d/google-cloud-sdk.repo <<'REPO'
+[google-cloud-cli]
+name=Google Cloud CLI
+baseurl=https://packages.cloud.google.com/yum/repos/cloud-sdk-el9-x86_64
+enabled=1
+gpgcheck=1
+repo_gpgcheck=0
+gpgkey=https://packages.cloud.google.com/yum/doc/rpm-package-key.gpg
+REPO
+```
+
+Después, descarga el `.rpm` de la [última versión de Linux](https://github.com/bgzhangg/IapDeck/releases/tag/linux-v0.3.1) y, en la carpeta de descargas:
+
+```bash
+sudo dnf install google-cloud-cli ./iapdeck-0.3.1-1.fc45.noarch.rpm
+```
+
+Está hecho y probado en Fedora 45.
+
+### Desde el código, con distrobox
+
+En Bazzite y Fedora Atomic también puedes ejecutar el código en una distrobox Fedora 45 con las
 dependencias (GTK 4, libadwaita, VTE, libsecret, FreeRDP, Google Cloud CLI):
 
 ```bash
@@ -71,30 +110,6 @@ distrobox enter iapdeck -- gcloud auth login   # solo la primera vez
 
 Abre **IAP Deck** desde el menú de aplicaciones o ejecuta `./bin/iapdeck`.
 (También puedes iniciar sesión desde la propia app: el aviso «No hay una cuenta activa» tiene un botón.)
-
-### Fedora Workstation
-
-Puedes instalar los paquetes directamente y ejecutar
-`./bin/iapdeck`:
-`sudo dnf install python3-gobject gtk4 libadwaita vte291-gtk4 libsecret freerdp google-cloud-cli`.
-
-### Flatpak
-
-Todavía no está en Flathub; de momento hay que compilarlo.
-
-El manifiesto `build-aux/flatpak/io.github.bgzhangg.IapDeck.yml` incluye todo lo necesario
-(VTE, FreeRDP 3 y Google Cloud CLI), así que no hace falta instalar nada más:
-
-```bash
-flatpak install --user flathub org.gnome.Sdk//51 org.gnome.Platform//51
-flatpak-builder --user --install --force-clean flatpak-build build-aux/flatpak/io.github.bgzhangg.IapDeck.yml
-flatpak run io.github.bgzhangg.IapDeck
-```
-
-La versión Flatpak comparte con el sistema la sesión de gcloud (`~/.config/gcloud`) y las claves
-SSH (`~/.ssh`), así que si ya iniciaste sesión con gcloud no tienes que repetirlo. Su propia
-configuración se guarda en `~/.var/app/io.github.bgzhangg.IapDeck/config/iapdeck/`; la primera vez
-importa la de la versión distrobox (`~/.config/iapdeck/`) si existe.
 
 ## Uso en Linux
 

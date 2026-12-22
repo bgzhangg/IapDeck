@@ -31,20 +31,18 @@ Settings → Privacy & Security → **Open Anyway**. You also need the
 [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and, for Windows VMs,
 [Windows App](https://apps.apple.com/app/id1295203466).
 
-**Bazzite / Fedora Atomic** (runs in a distrobox with everything it needs):
+**Bazzite, Fedora Atomic and other distributions** (x86_64): download the `.flatpak` from the
+[Linux release](https://github.com/bgzhangg/IapDeck/releases/tag/linux-v0.3.1). It bundles VTE, FreeRDP and the Google Cloud CLI.
 
 ```bash
-git clone https://github.com/bgzhangg/IapDeck.git
-cd IapDeck
-./scripts/setup-distrobox.sh
+flatpak install --user ./IAP-Deck-0.3.1-x86_64.flatpak
 ```
 
-**Other distributions**: build the Flatpak, which bundles VTE, FreeRDP and the Google Cloud CLI.
-It isn't on Flathub yet.
+**Fedora Workstation**: download the `.rpm` from the [Linux release](https://github.com/bgzhangg/IapDeck/releases/tag/linux-v0.3.1). You also need the
+[Google Cloud CLI](https://cloud.google.com/sdk/docs/install#rpm), which comes from Google's repository.
 
 ```bash
-flatpak install --user flathub org.gnome.Sdk//51 org.gnome.Platform//51
-flatpak-builder --user --install --force-clean flatpak-build build-aux/flatpak/io.github.bgzhangg.IapDeck.yml
+sudo dnf install ./iapdeck-0.3.1-1.fc45.noarch.rpm
 ```
 
 ## Google Cloud requirements
